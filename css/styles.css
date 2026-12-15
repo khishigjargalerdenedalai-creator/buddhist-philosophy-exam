@@ -20,7 +20,13 @@
 
 * { box-sizing: border-box; }
 
-html { scroll-behavior: smooth; }
+button, a, summary { touch-action: manipulation; }
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
 
 body {
   margin: 0;
@@ -55,6 +61,7 @@ a { color: var(--accent-deep); }
   display: grid;
   grid-template-columns: 272px minmax(0, 1fr);
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .sidebar {
@@ -860,7 +867,11 @@ kbd {
     gap: 6px;
     padding-bottom: 4px;
     overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
   }
+
+  .course-nav::-webkit-scrollbar { display: none; }
 
   .nav-item {
     flex: 0 0 auto;
@@ -898,6 +909,124 @@ kbd {
     min-height: 220px;
     padding: 24px;
   }
+}
+
+/* ---------- Утасны нарийн тохиргоо ---------- */
+
+@media (max-width: 600px) {
+  .sidebar {
+    padding:
+      calc(14px + env(safe-area-inset-top))
+      calc(14px + env(safe-area-inset-right))
+      12px
+      calc(14px + env(safe-area-inset-left));
+  }
+
+  .main {
+    padding:
+      22px calc(14px + env(safe-area-inset-right))
+      calc(56px + env(safe-area-inset-bottom))
+      calc(14px + env(safe-area-inset-left));
+  }
+
+  .hero { margin-bottom: 26px; }
+
+  .hero h1 { font-size: 28px; }
+
+  .lede { font-size: 15.5px; }
+
+  .course-grid { grid-template-columns: 1fr; gap: 12px; }
+
+  .course-card { padding: 16px; gap: 12px; }
+
+  .course-card-badge {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    font-size: 15px;
+  }
+
+  .course-card h2 { font-size: 18px; }
+
+  .course-card-arrow { display: none; }
+
+  .how-to { margin-top: 26px; padding: 18px; }
+
+  .course-title-row { align-items: flex-start; }
+
+  .course-title-text p { font-size: 14px; }
+
+  .tabs { margin-top: 20px; }
+
+  .tab { padding: 9px 12px; font-size: 14px; }
+
+  .tab-panel { margin-top: 20px; }
+
+  .panel-toolbar { flex-wrap: wrap; }
+
+  .topic-card { padding: 16px; }
+
+  .topic-head h2 { font-size: 18px; }
+
+  .topic-head p { font-size: 13.5px; }
+
+  .flashcard {
+    min-height: 200px;
+    padding: 20px;
+    border-radius: 16px;
+  }
+
+  .flashcard-text { font-size: 19px; }
+
+  .deck-controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .deck-controls .btn-primary {
+    grid-column: 1 / -1;
+    margin-left: 0;
+  }
+
+  .deck-controls .btn { min-height: 44px; }
+
+  .quiz-question { font-size: 19px; }
+
+  .option { padding: 12px; gap: 10px; }
+
+  .option-letter {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    font-size: 12px;
+  }
+
+  .quiz-feedback + .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .quiz-result { padding: 28px 18px; }
+
+  .quiz-result h2 { font-size: 42px; }
+
+  .empty { padding: 36px 16px; }
+
+  .empty-details pre { font-size: 11.5px; }
+}
+
+@media (max-width: 380px) {
+  .brand-text strong { font-size: 15px; }
+
+  .nav-item { padding: 5px 8px 5px 5px; gap: 8px; }
+
+  .course-badge {
+    width: 42px;
+    height: 42px;
+    font-size: 17px;
+  }
+
+  .flashcard-text { font-size: 17px; }
 }
 
 /* ---------- Хэвлэх ---------- */
