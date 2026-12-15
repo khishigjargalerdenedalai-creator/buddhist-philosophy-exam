@@ -841,7 +841,9 @@ kbd {
 /* ---------- Дэлгэцийн хэмжээ ---------- */
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: 1fr; }
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+  }
 
   .sidebar {
     position: static;
@@ -864,17 +866,14 @@ kbd {
 
   .course-nav {
     flex-direction: row;
+    flex-wrap: wrap;
     gap: 6px;
     padding-bottom: 4px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
   }
-
-  .course-nav::-webkit-scrollbar { display: none; }
 
   .nav-item {
     flex: 0 0 auto;
+    min-height: 40px;
     padding: 6px 10px 6px 6px;
   }
 
@@ -956,9 +955,19 @@ kbd {
 
   .course-title-text p { font-size: 14px; }
 
-  .tabs { margin-top: 20px; }
+  .back-link { margin-bottom: 12px; }
 
-  .tab { padding: 9px 12px; font-size: 14px; }
+  .tabs {
+    margin-top: 16px;
+    gap: 0;
+  }
+
+  .tab {
+    flex: 1 1 0;
+    padding: 9px 8px;
+    font-size: 14px;
+    text-align: center;
+  }
 
   .tab-panel { margin-top: 20px; }
 
@@ -1048,6 +1057,10 @@ kbd {
     box-shadow: none;
     break-inside: avoid;
   }
+}
+
+@media (hover: none) {
+  .deck-note { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
