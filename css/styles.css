@@ -1,0 +1,927 @@
+/* =========================================================
+   Буддын гүн ухааны шалгалтын бэлтгэл
+   ========================================================= */
+
+:root {
+  --bg: #f7f1e6;
+  --surface: #fffaf2;
+  --surface-2: #f1e6d3;
+  --ink: #2a2119;
+  --muted: #7c6a57;
+  --accent: #9a3412;
+  --accent-deep: #7c2d12;
+  --gold: #b45309;
+  --line: #e6d9c5;
+  --ok: #2f6b3f;
+  --bad: #a02c2c;
+  --shadow: 0 10px 30px rgba(80, 50, 20, .08);
+  --radius: 16px;
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", "Noto Sans", system-ui, -apple-system, sans-serif;
+  color: var(--ink);
+  line-height: 1.6;
+  background:
+    radial-gradient(1200px 600px at 100% -10%, rgba(180, 83, 9, .08), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(124, 45, 18, .06), transparent 60%),
+    var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, .brand-text strong {
+  font-family: Georgia, "Times New Roman", "Noto Serif", serif;
+  font-weight: 600;
+  line-height: 1.22;
+  letter-spacing: -.01em;
+}
+
+a { color: var(--accent-deep); }
+
+:focus-visible {
+  outline: 3px solid rgba(154, 52, 18, .35);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* ---------- Бүтэц ---------- */
+
+.app {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 28px 18px;
+  border-right: 1px solid var(--line);
+  background: rgba(255, 250, 242, .55);
+  backdrop-filter: blur(6px);
+  overflow-y: auto;
+}
+
+.main {
+  min-width: 0;
+  padding: 44px clamp(20px, 5vw, 64px) 96px;
+}
+
+.main:focus { outline: none; }
+
+/* ---------- Брэнд ---------- */
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 10px;
+  text-decoration: none;
+  color: var(--ink);
+}
+
+.brand-mark {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  color: #fff7ea;
+  background: linear-gradient(135deg, var(--accent), var(--gold));
+  box-shadow: 0 6px 16px rgba(154, 52, 18, .25);
+}
+
+.brand-text { display: flex; flex-direction: column; }
+
+.brand-text strong { font-size: 17px; }
+
+.brand-text small {
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+/* ---------- Хичээлийн цэс ---------- */
+
+.course-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: var(--ink);
+  text-decoration: none;
+  transition: background .15s ease, border-color .15s ease;
+}
+
+.nav-item:hover { background: rgba(154, 52, 18, .06); }
+
+.nav-item.is-active {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: 0 4px 14px rgba(80, 50, 20, .06);
+}
+
+.nav-badge {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent-deep);
+  background: var(--surface-2);
+}
+
+.nav-item.is-active .nav-badge {
+  color: #fff7ea;
+  background: var(--accent);
+}
+
+.nav-label { font-size: 15px; font-weight: 600; }
+
+.sidebar-note {
+  margin-top: auto;
+  padding: 14px 12px 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---------- Нүүр ---------- */
+
+.hero, .course-grid, .course-head, .tab-panel, .how-to, .home-footer {
+  max-width: 980px;
+}
+
+.hero { margin-bottom: 36px; }
+
+.eyebrow {
+  margin: 0 0 10px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+
+.hero h1 {
+  margin: 0 0 12px;
+  font-size: clamp(30px, 4vw, 44px);
+}
+
+.lede {
+  max-width: 640px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 17px;
+}
+
+.course-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.course-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px;
+  color: var(--ink);
+  text-decoration: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+
+.course-card:hover {
+  transform: translateY(-2px);
+  border-color: #d9c6a8;
+  box-shadow: 0 14px 34px rgba(80, 50, 20, .12);
+}
+
+.course-card-badge {
+  flex: 0 0 auto;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--accent-deep);
+  background: var(--surface-2);
+}
+
+.course-card-body { flex: 1; min-width: 0; }
+
+.course-card h2 { margin: 0 0 4px; font-size: 20px; }
+
+.course-card-desc {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.course-card-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.course-card-best {
+  margin: 6px 0 0;
+  color: var(--accent-deep);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.mini-progress {
+  display: block;
+  height: 6px;
+  margin-top: 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.mini-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--gold));
+}
+
+.course-card-arrow {
+  align-self: center;
+  color: var(--accent);
+  font-size: 18px;
+}
+
+.how-to {
+  margin-top: 40px;
+  padding: 24px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  background: rgba(255, 250, 242, .6);
+}
+
+.how-to h2 { margin: 0 0 12px; font-size: 18px; }
+
+.how-to ol {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+}
+
+.how-to li + li { margin-top: 6px; }
+
+.home-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 32px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.home-footer p { margin: 0; }
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-deep);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* ---------- Хичээлийн хуудас ---------- */
+
+.back-link {
+  display: inline-block;
+  margin-bottom: 18px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.back-link:hover { color: var(--accent-deep); }
+
+.course-title-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.course-badge {
+  flex: 0 0 auto;
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 24px;
+  font-weight: 700;
+  color: #fff7ea;
+  background: linear-gradient(135deg, var(--accent), var(--gold));
+  box-shadow: 0 8px 20px rgba(154, 52, 18, .22);
+}
+
+.course-title-text h1 {
+  margin: 0 0 4px;
+  font-size: clamp(26px, 3.4vw, 38px);
+}
+
+.course-title-text p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  margin-top: 26px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+.tab {
+  flex: 0 0 auto;
+  margin-bottom: -1px;
+  padding: 10px 16px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.tab:hover { color: var(--ink); }
+
+.tab.is-active {
+  color: var(--accent-deep);
+  border-bottom-color: var(--accent);
+}
+
+.tab-panel { margin-top: 28px; }
+
+.panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.panel-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* ---------- Товч ---------- */
+
+.btn {
+  appearance: none;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, transform .05s ease;
+}
+
+.btn:hover {
+  border-color: #d9c6a8;
+  background: #fffdf8;
+}
+
+.btn:active { transform: translateY(1px); }
+
+.btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff7ea;
+}
+
+.btn-primary:hover {
+  border-color: var(--accent-deep);
+  background: var(--accent-deep);
+}
+
+.btn-ghost { background: transparent; }
+
+/* ---------- Тэмдэглэл ---------- */
+
+.topic-card {
+  padding: 26px 28px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.topic-card + .topic-card { margin-top: 18px; }
+
+.topic-head h2 { margin: 0 0 4px; font-size: 22px; }
+
+.topic-head p {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+
+.notes p { margin: 0 0 10px; }
+
+.topic-pending {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.notes p:last-child { margin-bottom: 0; }
+
+.notes ul {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+
+.notes li { margin: 3px 0; }
+
+.notes strong { color: var(--accent-deep); }
+
+.notes code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  font-size: .92em;
+}
+
+/* ---------- Хоосон төлөв ---------- */
+
+.empty {
+  padding: 56px 24px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+}
+
+.empty-icon {
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 14px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--surface-2);
+  font-size: 22px;
+}
+
+.empty h2 { margin: 0 0 6px; font-size: 20px; }
+
+.empty p {
+  max-width: 520px;
+  margin: 0 auto;
+  color: var(--muted);
+}
+
+.empty-details {
+  max-width: 640px;
+  margin: 18px auto 0;
+  text-align: left;
+}
+
+.empty-details summary {
+  color: var(--accent-deep);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.empty-details pre {
+  margin: 10px 0 0;
+  padding: 16px;
+  border-radius: 12px;
+  background: #2a2119;
+  color: #f3e8d8;
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow: auto;
+}
+
+/* ---------- Флаш карт ---------- */
+
+.deck { max-width: 720px; }
+
+.deck-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.chip {
+  display: inline-block;
+  max-width: 70%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--accent-deep);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.deck-counter {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.flashcard {
+  width: 100%;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 36px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: linear-gradient(160deg, #fffaf2, #f6ead7);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: background .2s ease, border-color .2s ease;
+}
+
+.flashcard:hover { border-color: #d9c6a8; }
+
+.flashcard.is-flipped {
+  border-color: #e0c4a0;
+  background: linear-gradient(160deg, #fdf1e4, #f3ddc6);
+}
+
+.flashcard-label {
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+
+.flashcard-text {
+  max-width: 560px;
+  font-family: Georgia, "Times New Roman", "Noto Serif", serif;
+  font-size: clamp(20px, 3vw, 28px);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.flashcard-hint {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.deck-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.deck-controls .btn-primary { margin-left: auto; }
+
+.deck-note {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 1px 0 var(--line);
+  font-family: inherit;
+  font-size: .85em;
+}
+
+/* ---------- Тест ---------- */
+
+.quiz { max-width: 760px; }
+
+.quiz-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.quiz-counter {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress {
+  height: 8px;
+  margin-bottom: 24px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--gold));
+  transition: width .25s ease;
+}
+
+.quiz-question {
+  margin: 0 0 20px;
+  font-size: clamp(20px, 2.6vw, 26px);
+}
+
+.quiz-options {
+  display: grid;
+  gap: 10px;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+
+.option:hover:not(:disabled) {
+  border-color: #d9c6a8;
+  background: #fffdf8;
+}
+
+.option:disabled { cursor: default; }
+
+.option-letter {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  color: var(--accent-deep);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.option.is-correct {
+  border-color: #8bb08f;
+  background: #eef6ee;
+}
+
+.option.is-correct .option-letter {
+  background: var(--ok);
+  color: #fff;
+}
+
+.option.is-wrong {
+  border-color: #d9a3a3;
+  background: #fbeeee;
+}
+
+.option.is-wrong .option-letter {
+  background: var(--bad);
+  color: #fff;
+}
+
+.option.is-dimmed { opacity: .55; }
+
+.quiz-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.quiz-feedback.is-ok {
+  border-color: #b9d3bb;
+  background: #f1f8f1;
+}
+
+.quiz-feedback.is-bad {
+  border-color: #e2bcbc;
+  background: #fbf1f1;
+}
+
+.quiz-feedback strong { font-size: 14px; }
+
+.quiz-feedback span {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.quiz-feedback p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.quiz-feedback + .btn { margin-top: 16px; }
+
+.quiz-result {
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 40px 24px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.quiz-result h2 {
+  margin: 0;
+  color: var(--accent-deep);
+  font-size: 52px;
+}
+
+.quiz-result-pct {
+  margin: 4px 0 10px;
+  color: var(--accent);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.quiz-result-text {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+.quiz-best {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---------- Дэлгэцийн хэмжээ ---------- */
+
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; }
+
+  .sidebar {
+    position: static;
+    height: auto;
+    gap: 14px;
+    padding: 16px 16px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    overflow: visible;
+  }
+
+  .brand { padding: 0 4px; }
+
+  .brand-mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    font-size: 18px;
+  }
+
+  .course-nav {
+    flex-direction: row;
+    gap: 6px;
+    padding-bottom: 4px;
+    overflow-x: auto;
+  }
+
+  .nav-item {
+    flex: 0 0 auto;
+    padding: 6px 10px 6px 6px;
+  }
+
+  .nav-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    font-size: 12.5px;
+  }
+
+  .nav-label {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .sidebar-note { display: none; }
+
+  .main { padding: 26px 18px 64px; }
+
+  .course-title-row { gap: 14px; }
+
+  .course-badge {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    font-size: 19px;
+  }
+
+  .topic-card { padding: 20px; }
+
+  .flashcard {
+    min-height: 220px;
+    padding: 24px;
+  }
+}
+
+/* ---------- Хэвлэх ---------- */
+
+@media print {
+  body { background: #fff; }
+
+  .sidebar, .tabs, .back-link, .panel-toolbar, .deck-controls,
+  .deck-note, .home-footer, .how-to { display: none !important; }
+
+  .app { display: block; }
+
+  .main { padding: 0; }
+
+  .course-head { margin-bottom: 16px; }
+
+  .topic-card {
+    border-color: #bbb;
+    box-shadow: none;
+    break-inside: avoid;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition-duration: .01ms !important; }
+}
