@@ -851,10 +851,7 @@
     if (topbarTitle) topbarTitle.textContent = "Нэр сонгох";
     mainEl.innerHTML =
       '<section class="user-gate">' +
-        '<div class="gate-icon" aria-hidden="true">🪷</div>' +
-        '<p class="eyebrow">Шалгалт</p>' +
         "<h1>Нэрээ сонгоно уу</h1>" +
-        '<p class="lead center">Сайт руу орсон хүн өөрийн нэрийг сонгоно. Явц, шалгалтын түүх, алдааны сан нэр тус бүрээр хадгалагдана.</p>' +
         '<div class="name-grid">' +
           NAMES.map(function (name) {
             return '<button class="name-btn" type="button" data-action="select-user" data-name="' + escapeHtml(name) + '">' +
