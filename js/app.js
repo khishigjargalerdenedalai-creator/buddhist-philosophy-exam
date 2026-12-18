@@ -16,6 +16,9 @@
   const STORAGE_KEY = "buddhist-exam-app-v2";
   const USER_STORAGE_KEY = "exam-user-v1";
   const FIREBASE_OVERRIDE_KEY = "exam-firebase-config-v1";
+  const AI_PROVIDER_KEY = "exam-ai-provider-v1";
+  const AI_KEY_KEY = "exam-ai-key-v1";
+  const HIDDEN_COURSES = new Set(["zod"]);
   const NAMES = [
     "Алтансүх", "Амгалан", "Баясгалан", "Бороон", "Жамсранжав", "Занабазар",
     "Лхамдаш", "Солонго", "Хишигдэлгэр", "Хишигжаргал", "Цогт-Очир", "Цырен",
@@ -26,12 +29,12 @@
   const NAV = [
     { id: "home", label: "Нүүр хуудас", hash: "#/" },
     { id: "study", label: "Суралцах", hash: "#/study" },
+    { id: "oral", label: "Аман шалгалт", hash: "#/oral" },
     { id: "exam", label: "Шалгалт", hash: "#/exam" },
     { id: "cards", label: "Флаш карт", hash: "#/cards" },
     { id: "mistakes", label: "Алдааны сан", hash: "#/mistakes" },
     { id: "bank", label: "Асуултын сан", hash: "#/bank" },
-    { id: "stats", label: "Статистик", hash: "#/stats" },
-    { id: "settings", label: "Тохиргоо", hash: "#/settings" }
+    { id: "stats", label: "Статистик", hash: "#/stats" }
   ];
 
   const mainEl = document.getElementById("main");
@@ -50,6 +53,9 @@
   let remoteTimer = null;
   let lastPushedJson = "";
   let syncMode = "local";
+  let oralState = null;
+  let oralRecognition = null;
+  let oralListening = false;
   let currentUser = null;
   let examTimer = null;
   let bankFilter = { course: "all", topic: "all", type: "all", creator: "all", search: "" };
@@ -165,6 +171,232 @@
     return null;
   }
 
+  /* Аман хариултын локал шинжилгээ: түлхүүр үг/зүйлсийн таарсан байдлаар дүгнэнэ */
+
+  const GRADE_STOPWORDS = ["болон", "ба", "нь", "юм", "тэр", "энэ", "дээр", "гэж", "байх", "байна", "юу", "вэ", "бол", "учраас", "хэмээн"];
+
+  function gradeTokens(text) {
+    return normalizeText(text).split(" ").filter(function (token) {
+      return token.length >= 2 && GRADE_STOPWORDS.indexOf(token) === -1;
+    });
+  }
+
+  function gradeTokenMatches(refToken, userNorm, userTokens) {
+    if (!refToken) return false;
+    if (userNorm.includes(refToken)) return true;
+    if (refToken.length >= 4) {
+      const stem = refToken.slice(0, refToken.length >= 6 ? 5 : 4);
+      return userTokens.some(function (token) {
+        return token.length >= 4 && (token.includes(stem) || stem.includes(token.slice(0, stem.length)));
+      });
+    }
+    return false;
+  }
+
+  function gradeRefItems(answer) {
+    const lines = String(answer || "").split(/\n/).map(function (line) {
+      return line.replace(/^\d+\)\s*/, "").trim();
+    }).filter(Boolean);
+    const items = [];
+    lines.forEach(function (line) {
+      const parts = line.split(/,\s+/).map(function (part) { return part.trim(); }).filter(Boolean);
+      if (parts.length >= 3 && parts.every(function (part) { return part.length <= 80; })) {
+        parts.forEach(function (part) { items.push(part); });
+      } else {
+        items.push(line);
+      }
+    });
+    return items.length ? items : [String(answer || "")];
+  }
+
+  function analyzeOral(question, text) {
+    const userText = String(text || "");
+
+    if (question.type === "choice") {
+      const norm = normalizeText(userText);
+      const tokens = norm.split(" ").filter(Boolean);
+      let chosen = -1;
+      if (tokens.length === 1 && tokens[0].length === 1) {
+        const idx = tokens[0].codePointAt(0) - 0x430;
+        if (idx >= 0 && idx < question.options.length) chosen = idx;
+      }
+      if (chosen < 0) {
+        question.options.forEach(function (option, index) {
+          const optNorm = normalizeText(option);
+          if (chosen < 0 && optNorm.length >= 2 && norm.includes(optNorm)) chosen = index;
+        });
+      }
+      const correct = chosen === question.correctIndex;
+      return {
+        status: correct ? "correct" : "wrong",
+        score: correct ? 100 : 0,
+        matchedItems: correct ? [question.answer] : [],
+        missingItems: correct ? [] : [question.answer],
+        extraWords: [],
+        chosenIndex: chosen,
+        isChoice: true
+      };
+    }
+
+    const userNorm = normalizeText(userText);
+    const userTokens = gradeTokens(userText);
+    const refTokens = gradeTokens(question.answer);
+    let matchedCount = 0;
+    refTokens.forEach(function (token) {
+      if (gradeTokenMatches(token, userNorm, userTokens)) matchedCount += 1;
+    });
+    const score = refTokens.length ? Math.round((matchedCount / refTokens.length) * 100) : 0;
+
+    const matchedItems = [];
+    const missingItems = [];
+    gradeRefItems(question.answer).forEach(function (item) {
+      const toks = gradeTokens(item);
+      if (!toks.length) { matchedItems.push(item); return; }
+      const hits = toks.filter(function (token) {
+        return gradeTokenMatches(token, userNorm, userTokens);
+      }).length;
+      if (hits / toks.length >= 0.6) matchedItems.push(item);
+      else missingItems.push(item);
+    });
+
+    const refNorm = normalizeText(question.answer);
+    const extraWords = [];
+    userTokens.forEach(function (token) {
+      if (!gradeTokenMatches(token, refNorm, refTokens) && extraWords.indexOf(token) === -1 && extraWords.length < 12) {
+        extraWords.push(token);
+      }
+    });
+
+    let status = "wrong";
+    if (!missingItems.length || score >= 80) status = "correct";
+    else if (score >= 45) status = "partial";
+
+    return {
+      status: status,
+      score: score,
+      matchedItems: matchedItems,
+      missingItems: missingItems,
+      extraWords: extraWords,
+      chosenIndex: -1,
+      isChoice: false
+    };
+  }
+
+  function getAiSettings() {
+    let provider = "pollinations";
+    let key = "";
+    try {
+      provider = window.localStorage.getItem(AI_PROVIDER_KEY) === "gemini" ? "gemini" : "pollinations";
+      key = window.localStorage.getItem(AI_KEY_KEY) || "";
+    } catch (error) { /* ignore */ }
+    return { provider: provider, key: key };
+  }
+
+  async function fetchWithTimeout(url, options, timeoutMs) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(function () { controller.abort(); }, timeoutMs || 20000);
+    try {
+      return await fetch(url, Object.assign({}, options, { signal: controller.signal }));
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  function parseAiGradeJson(content, question) {
+    if (!content) return null;
+    let obj = null;
+    try {
+      obj = JSON.parse(content);
+    } catch (error) {
+      const match = String(content).match(/\{[\s\S]*\}/);
+      if (!match) return null;
+      try { obj = JSON.parse(match[0]); } catch (error2) { return null; }
+    }
+    if (!obj || typeof obj !== "object") return null;
+
+    const cleanList = function (value) {
+      return Array.isArray(value)
+        ? value.map(function (item) { return String(item).trim(); }).filter(Boolean).slice(0, 12)
+        : [];
+    };
+    let status = ["correct", "partial", "wrong"].indexOf(obj.status) !== -1 ? obj.status : "wrong";
+    let score = clamp(Math.round(Number(obj.score) || 0), 0, 100);
+    if (status === "correct" && score < 80) score = 80;
+    if (status === "partial" && score >= 80) score = 79;
+    if (status === "wrong" && score >= 80) score = 40;
+
+    return {
+      status: status,
+      score: score,
+      matchedItems: cleanList(obj.matched),
+      missingItems: cleanList(obj.missing),
+      extraWords: cleanList(obj.wrongParts),
+      comment: obj.comment ? String(obj.comment).slice(0, 300) : "",
+      chosenIndex: -1,
+      isChoice: question.type === "choice",
+      source: "ai"
+    };
+  }
+
+  function buildOralGradePrompt(question, text) {
+    const optionsText = question.type === "choice"
+      ? "\nСонголтууд:\n" + question.options.map(function (option, index) {
+          return String.fromCharCode(0x410 + index) + ") " + option;
+        }).join("\n")
+      : "";
+    return "Чи бол Монгол хэл дээр шалгалт авдаг багш. Оюутны аман хариултыг лавлагаа хариулттай утгын хувьд харьцуулж дүгнэ.\n" +
+      "Зөвхөн JSON буцаа: {\"status\":\"correct|partial|wrong\",\"score\":0-100,\"matched\":[\"таарсан гол зүйлс\"],\"missing\":[\"дутуу эсвэл буруу хэсгүүд\"],\"wrongParts\":[\"алдаатай хэлсэн хэсгүүд\"],\"comment\":\"богино тайлбар\"}\n" +
+      "Дүрэм: Бүх гол зүйл бүрэн байгаа бол correct. Зарим зүйл дутуу бол partial. Үндсэн утга буруу бол wrong. Утга нь ижил боловч өөр үгээр хэлбэл зөв гэж үз.\n\n" +
+      "Асуулт: " + question.prompt + optionsText +
+      "\nЛавлагаа (зөв) хариулт: " + question.answer +
+      "\nОюутны аман хариулт: " + text;
+  }
+
+  async function gradeWithPollinations(question, text) {
+    const compact = ("Grade Mongolian oral answer. Reply only JSON with keys status score missing comment. Full correct, part missing partial, wrong meaning wrong, synonym correct. " +
+      "Q: " + question.prompt + " Correct: " + question.answer + " Student: " + text)
+      .replace(/\s+/g, " ")
+      .slice(0, 1200);
+    const url = "https://text.pollinations.ai/" + encodeURIComponent(compact);
+    const res = await fetchWithTimeout(url, { method: "GET" }, 25000);
+    if (!res.ok) throw new Error("pollinations " + res.status);
+    return await res.text();
+  }
+
+  async function gradeWithGemini(key, prompt) {
+    const res = await fetchWithTimeout(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0, maxOutputTokens: 600, responseMimeType: "application/json" }
+        })
+      },
+      25000
+    );
+    if (!res.ok) throw new Error("gemini " + res.status);
+    const data = await res.json();
+    const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content
+      ? data.candidates[0].content.parts || []
+      : [];
+    return parts.map(function (part) { return part.text || ""; }).join("");
+  }
+
+  async function gradeOralWithAI(question, text) {
+    const settings = getAiSettings();
+    const prompt = buildOralGradePrompt(question, text);
+
+    if (settings.provider === "gemini" && settings.key) {
+      const content = await gradeWithGemini(settings.key, prompt);
+      return parseAiGradeJson(content, question);
+    }
+
+    const content = await gradeWithPollinations(question, text);
+    return parseAiGradeJson(content, question);
+  }
+
   function icon(name) {
     const paths = {
       home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/>',
@@ -188,7 +420,8 @@
       trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 15H6L5 6"/>',
       play: '<path d="m7 4 13 8-13 8V4z"/>',
       plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
-      flip: '<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/>'
+      flip: '<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/>',
+      mic: '<path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/>'
     };
     return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || "") + "</svg>";
   }
@@ -211,6 +444,8 @@
     const items = [];
 
     COURSES.forEach(function (course) {
+      if (HIDDEN_COURSES.has(course.id)) return;
+      const defaultCreator = course.id === "samsug" ? "Хишигжаргал" : "";
       (course.topics || []).forEach(function (topic, topicIndex) {
         if (!topic) return;
         const topicId = topic.id || "topic-" + topicIndex;
@@ -233,7 +468,8 @@
             answer: item.options[answer] || "",
             options: item.options.slice(),
             correctIndex: answer,
-            explanation: item.explanation || ""
+            explanation: item.explanation || "",
+            createdBy: defaultCreator
           });
         });
 
@@ -250,7 +486,8 @@
             answer: item.a || "",
             options: [],
             correctIndex: -1,
-            explanation: ""
+            explanation: "",
+            createdBy: defaultCreator
           });
         });
 
@@ -267,7 +504,8 @@
             answer: item.back || "",
             options: [],
             correctIndex: -1,
-            explanation: ""
+            explanation: "",
+            createdBy: defaultCreator
           });
         });
       });
@@ -276,7 +514,7 @@
     (customItems || []).forEach(function (item) {
       if (!item || !item.prompt || !item.courseId) return;
       const course = COURSES.find(function (c) { return c.id === item.courseId; });
-      if (!course) return;
+      if (!course || HIDDEN_COURSES.has(course.id)) return;
       const isChoice = item.type === "choice";
       const options = isChoice && Array.isArray(item.options) ? item.options.slice() : [];
       let correctIndex = -1;
@@ -315,6 +553,7 @@
 
   const TOPIC_NOTES = [];
   COURSES.forEach(function (course) {
+    if (HIDDEN_COURSES.has(course.id)) return;
     (course.topics || []).forEach(function (topic, topicIndex) {
       if (!topic) return;
       const topicId = topic.id || "topic-" + topicIndex;
@@ -872,6 +1111,7 @@
     }
     updateUserLabel();
     route = parseRoute();
+    if (route !== "oral") stopOralListening();
     renderNav();
     closeMobileNav();
 
@@ -884,6 +1124,7 @@
 
     if (route === "home") renderHome();
     else if (route === "study") renderStudy();
+    else if (route === "oral") renderOral();
     else if (route === "exam") renderExam();
     else if (route === "cards") renderCards();
     else if (route === "mistakes") renderMistakes();
@@ -975,20 +1216,6 @@
             "<div><strong>" + formatDuration(userSeconds()) + "</strong><span>суралцсан</span></div>" +
           "</div>" +
         "</div>" +
-      "</section>" +
-
-      '<section class="card">' +
-        '<div class="card-head"><h2>Сүүлийн үйл ажиллагаа</h2><a class="link" href="#/stats">Бүгд →</a></div>' +
-        (recent.length
-          ? '<ul class="activity-list">' + recent.map(function (item) {
-              return '<li class="activity-item">' +
-                '<span class="activity-icon">' + activityIcon(item.type) + "</span>" +
-                '<span class="activity-body"><strong>' + escapeHtml(item.title || "") + (item.user ? " · " + escapeHtml(item.user) : "") + "</strong>" +
-                (item.detail ? "<span>" + escapeHtml(item.detail) + "</span>" : "") + "</span>" +
-                '<span class="activity-time">' + timeAgo(item.at) + "</span>" +
-              "</li>";
-            }).join("") + "</ul>"
-          : '<p class="muted">Суралцаж эхлэхэд үйл ажиллагаа энд харагдана.</p>') +
       "</section>";
   }
 
@@ -1140,6 +1367,298 @@
   }
 
   /* =========================================================
+     6Б. Аман шалгалт
+     ========================================================= */
+
+  function startOralSession() {
+    const size = Math.max(1, Number(state.settings.studySize) || 10);
+    const picked = pickSmart(BANK, Math.min(size, BANK.length));
+    oralState = {
+      items: picked.map(function (q) {
+        return { qid: q.id, transcript: "", analysis: null, applied: false, grade: null };
+      }),
+      index: 0,
+      finished: false
+    };
+  }
+
+  function renderOral() {
+    if (!oralState || oralState.finished) startOralSession();
+    renderOralView();
+  }
+
+  function oralFeedbackHtml(q, analysis) {
+    if (!analysis) return "";
+    const kind = analysis.status;
+    const title = kind === "correct" ? "Зөв байна!" : kind === "partial" ? "Дутуу байна" : "Буруу байна";
+    let html = '<div class="oral-feedback is-' + kind + '">' +
+      '<div class="oral-feedback-head"><strong>' + title + "</strong>" +
+      (analysis.isChoice ? "" : "<span>Таарсан хувь: " + analysis.score + "%</span>") +
+      "</div>";
+    if (analysis.comment) html += "<p>" + escapeHtml(analysis.comment) + "</p>";
+    html += '<p class="muted">' + (analysis.source === "ai" ? "AI шинжилгээ (үнэгүй API)" : "Локал шинжилгээ") + "</p>";
+
+    if (kind !== "correct" && analysis.missingItems && analysis.missingItems.length) {
+      html += "<p>" + (kind === "partial" ? "Дутуу хэсгүүд:" : "Дутуу / буруу хэсгүүд:") + "</p><ul>" +
+        analysis.missingItems.map(function (item) { return "<li>" + escapeHtml(item) + "</li>"; }).join("") +
+      "</ul>";
+    }
+    if (kind === "wrong" && analysis.isChoice && analysis.chosenIndex >= 0) {
+      html += '<p class="muted">Таны хэлсэн сонголт: ' + escapeHtml(q.options[analysis.chosenIndex]) + "</p>";
+    } else if (kind === "wrong" && analysis.extraWords && analysis.extraWords.length) {
+      html += '<p class="muted">Хариултад таарсангүй: ' + escapeHtml(analysis.extraWords.join(", ")) + "</p>";
+    }
+    html += "</div>";
+    html += studyAnswerBlock(q);
+    return html;
+  }
+
+  function renderOralView() {
+    if (!oralState) return;
+
+    if (oralState.finished) {
+      const known = oralState.items.filter(function (i) { return i.grade === "correct"; }).length;
+      const again = oralState.items.filter(function (i) { return i.grade === "wrong"; }).length;
+      mainEl.innerHTML = pageHead("Аман шалгалт", "Сесс дууслаа", "Амаар хариулж шалгуулсан дүнг доор харна уу.") +
+        '<div class="card session-result">' +
+          '<div class="result-big"><strong>' + known + " / " + oralState.items.length + "</strong><span>зөв</span></div>" +
+          '<div class="mini-stats">' +
+            "<div><strong>" + known + "</strong><span>зөв</span></div>" +
+            "<div><strong>" + again + "</strong><span>буруу / дутуу</span></div>" +
+            "<div><strong>" + (oralState.items.length - known - again) + "</strong><span>шалгаагүй</span></div>" +
+          "</div>" +
+          '<div class="progress-actions">' +
+            '<button class="btn btn-primary" type="button" data-action="oral-new">Шинэ сесс</button>' +
+            '<a class="btn btn-secondary" href="#/mistakes">Алдааны сан</a>' +
+          "</div>" +
+        "</div>";
+      return;
+    }
+
+    const item = oralState.items[oralState.index];
+    const q = findQuestion(item.qid);
+    if (!q) return;
+    const p = peekProgress(q.id);
+    const favorite = !!(p && p.favorite);
+    const percent = Math.round((oralState.index / oralState.items.length) * 100);
+    const isLast = oralState.index >= oralState.items.length - 1;
+
+    mainEl.innerHTML =
+      pageHead("Аман шалгалт", "Амаар хариулах", "Микрофон дарж хариулна уу. Текстэд буулгасны дараа «Шалгах» дарж дүнгээ үзнэ.",
+        '<button class="btn btn-ghost" type="button" data-action="oral-new">' + icon("shuffle") + " Шинэ сесс</button>") +
+
+      '<div class="session-meta"><span>Асуулт ' + (oralState.index + 1) + " / " + oralState.items.length + "</span><span>" + percent + "%</span></div>" +
+      '<div class="bar"><span style="width:' + percent + '%"></span></div>' +
+
+      '<article class="card q-card">' +
+        '<div class="q-meta">' +
+          "<span>№" + q.number + "</span>" +
+          chip(q.course) +
+          chip(q.topic, "soft") +
+          (item.grade ? '<span class="badge ' + (item.grade === "correct" ? "badge-ok" : "badge-bad") + '">' + (item.grade === "correct" ? "Зөв" : "Дахин") + "</span>" : "") +
+        "</div>" +
+        '<h2 class="q-prompt">' + escapeHtml(q.prompt) + "</h2>" +
+        (q.type === "choice" ? staticOptions(q, null) : "") +
+
+        '<div class="oral-mic-wrap">' +
+          '<button class="mic-btn" id="oralMicBtn" type="button" data-action="oral-mic" aria-pressed="false" aria-label="Микрофон асаах/унтраах">' + icon("mic") + "</button>" +
+          '<p class="oral-status" id="oralStatus">Микрофоныг дараад хариулна уу</p>' +
+        "</div>" +
+
+        '<label class="field"><span>Хариулт (текст)</span><textarea id="oralText" class="textarea" rows="5" placeholder="Микрофоноор хэлэх эсвэл энд бичнэ үү…">' + escapeHtml(item.transcript) + "</textarea></label>" +
+
+        '<div class="q-actions">' +
+          (item.analysis
+            ? '<button class="btn btn-secondary" type="button" data-action="oral-retry">↻ Дахин хэлэх</button>' +
+              '<button class="btn btn-primary" type="button" data-action="oral-next">' + (isLast ? "Дүн харах" : "Дараах асуулт →") + "</button>"
+            : (item.checking
+              ? '<button class="btn btn-primary btn-lg" type="button" disabled>Шалгаж байна…</button>'
+              : '<button class="btn btn-primary btn-lg" type="button" data-action="oral-check">' + icon("check") + " Шалгах</button>")) +
+        "</div>" +
+
+        oralFeedbackHtml(q, item.analysis) +
+
+        '<div class="q-toolbar">' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="favorite" data-qid="' + escapeHtml(q.id) + '" aria-pressed="' + favorite + '">' +
+            '<span class="' + (favorite ? "is-fav" : "") + '">' + icon("star") + "</span> " + (favorite ? "Дуртай" : "Дуртайд") +
+          "</button>" +
+          '<span class="spacer"></span>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="oral-prev" ' + (oralState.index === 0 ? "disabled" : "") + ">" + icon("left") + " Өмнөх</button>" +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="oral-next" ' + (isLast ? "disabled" : "") + ">Дараах " + icon("right") + "</button>" +
+        "</div>" +
+      "</article>";
+  }
+
+  function updateOralMicUI() {
+    const btn = document.getElementById("oralMicBtn");
+    if (btn) {
+      btn.classList.toggle("is-listening", oralListening);
+      btn.setAttribute("aria-pressed", String(oralListening));
+    }
+    const statusEl = document.getElementById("oralStatus");
+    if (statusEl) {
+      statusEl.textContent = oralListening
+        ? "Сонсож байна… яриарай. Дуусгахын тулд микрофон дахин дарна уу."
+        : "Микрофоныг дараад хариулна уу";
+    }
+  }
+
+  function stopOralListening() {
+    if (oralRecognition) {
+      try { oralRecognition.stop(); } catch (error) { /* ignore */ }
+    }
+    oralListening = false;
+    updateOralMicUI();
+  }
+
+  function toggleOralMic() {
+    if (oralListening) {
+      stopOralListening();
+      return;
+    }
+    if (!oralState || oralState.finished) return;
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      toast("Энэ хөтөч дуу хоолойн танихыг дэмждэггүй. Текстээр бичиж шалгаарай.");
+      const ta = document.getElementById("oralText");
+      if (ta) ta.focus();
+      return;
+    }
+
+    const item = oralState.items[oralState.index];
+    let finalText = item.transcript ? item.transcript.trim() : "";
+
+    try {
+      const rec = new SR();
+      rec.lang = "mn-MN";
+      rec.interimResults = true;
+      rec.continuous = true;
+      rec.maxAlternatives = 1;
+
+      rec.onresult = function (event) {
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          const res = event.results[i];
+          const txt = res[0] ? res[0].transcript : "";
+          if (res.isFinal) {
+            finalText = (finalText ? finalText + " " : "") + txt.trim();
+          } else {
+            interim += txt;
+          }
+        }
+        const display = (finalText + (interim ? (finalText ? " " : "") + interim : "")).trim();
+        item.transcript = display;
+        const ta = document.getElementById("oralText");
+        if (ta) ta.value = display;
+      };
+
+      rec.onerror = function (event) {
+        oralListening = false;
+        updateOralMicUI();
+        const err = event && event.error ? event.error : "";
+        if (err === "not-allowed" || err === "service-not-allowed") {
+          toast("Микрофон ашиглах зөвшөөрөл хэрэгтэй байна");
+        } else if (err === "no-speech") {
+          toast("Дуу хоолой сонсогдоогүй байна. Дахин оролдоно уу.");
+        } else if (err === "network") {
+          toast("Дуу хоолой таних үйлчилгээ ажилласангүй. Текстээр бичиж шалгаарай.");
+        } else if (err) {
+          toast("Дуу хоолойн таних алдаа гарлаа. Текстээр бичиж шалгаарай.");
+        }
+      };
+
+      rec.onend = function () {
+        oralListening = false;
+        updateOralMicUI();
+      };
+
+      oralRecognition = rec;
+      rec.start();
+      oralListening = true;
+      updateOralMicUI();
+    } catch (error) {
+      oralListening = false;
+      updateOralMicUI();
+      toast("Микрофон эхлүүлж чадсангүй. Текстээр бичиж шалгаарай.");
+    }
+  }
+
+  async function checkOral() {
+    if (!oralState || oralState.finished) return;
+    stopOralListening();
+    const sessionRef = oralState;
+    const item = oralState.items[oralState.index];
+    if (item.checking) return;
+    const ta = document.getElementById("oralText");
+    if (ta) item.transcript = ta.value;
+    const text = (item.transcript || "").trim();
+    if (!text) {
+      toast("Эхлээд хариулна уу");
+      if (ta) ta.focus();
+      return;
+    }
+    const q = findQuestion(item.qid);
+    if (!q) return;
+
+    item.checking = true;
+    item.analysis = null;
+    renderOralView();
+
+    let analysis = null;
+    try {
+      analysis = await gradeOralWithAI(q, text);
+    } catch (error) {
+      analysis = null;
+    }
+    if (!analysis) {
+      analysis = analyzeOral(q, text);
+      analysis.source = "local";
+    }
+    item.checking = false;
+    if (oralState !== sessionRef) return;
+
+    item.analysis = analysis;
+
+    if (!item.applied) {
+      item.applied = true;
+      item.grade = analysis.status === "correct" ? "correct" : "wrong";
+      applyResult(q, item.grade === "correct", "oral");
+      addActivity({
+        type: item.grade === "correct" ? "study" : "mistake",
+        title: item.grade === "correct" ? "Аман шалгалт · зөв" : "Аман шалгалт · буруу",
+        detail: q.course + " · " + q.prompt.slice(0, 50)
+      });
+      flushStudyTime();
+      save();
+    }
+    renderOralView();
+  }
+
+  function retryOralAnswer() {
+    if (!oralState) return;
+    stopOralListening();
+    const item = oralState.items[oralState.index];
+    item.transcript = "";
+    item.analysis = null;
+    item.checking = false;
+    renderOralView();
+    const ta = document.getElementById("oralText");
+    if (ta) ta.focus();
+  }
+
+  function moveOral(delta) {
+    if (!oralState) return;
+    stopOralListening();
+    if (delta > 0 && oralState.index >= oralState.items.length - 1) {
+      oralState.finished = true;
+    } else {
+      oralState.index = clamp(oralState.index + delta, 0, oralState.items.length - 1);
+    }
+    renderOralView();
+  }
+
+  /* =========================================================
      7. Флаш карт
      ========================================================= */
 
@@ -1264,7 +1783,7 @@
 
   function renderExamSetup() {
     const settings = state.settings;
-    const courseOptions = [{ id: "all", title: "Бүх хичээл" }].concat(COURSES.map(function (c) { return { id: c.id, title: c.title }; }));
+    const courseOptions = [{ id: "all", title: "Бүх хичээл" }].concat(COURSES.filter(function (c) { return !HIDDEN_COURSES.has(c.id); }).map(function (c) { return { id: c.id, title: c.title }; }));
     const countValues = [5, 10, 20, 30];
     const currentCount = settings.examCount === "all" ? "all" : Number(settings.examCount);
     if (currentCount !== "all" && currentCount > 0 && !countValues.includes(currentCount)) countValues.push(currentCount);
@@ -1696,7 +2215,7 @@
     const selectedCourse = item ? item.courseId : defaultCourse;
     const type = item && item.type === "choice" ? "choice" : "short";
     const options = item && Array.isArray(item.options) ? item.options : [];
-    const courseOptionsHtml = COURSES.map(function (c) {
+    const courseOptionsHtml = COURSES.filter(function (c) { return !HIDDEN_COURSES.has(c.id); }).map(function (c) {
       return '<option value="' + escapeHtml(c.id) + '"' + (c.id === selectedCourse ? " selected" : "") + ">" + escapeHtml(c.title) + "</option>";
     }).join("");
     const correctOptionsHtml = options.length
@@ -1841,7 +2360,7 @@
   }
 
   function renderBank() {
-    const courseOptions = [{ id: "all", title: "Бүх хичээл" }].concat(COURSES.map(function (c) { return { id: c.id, title: c.title }; }));
+    const courseOptions = [{ id: "all", title: "Бүх хичээл" }].concat(COURSES.filter(function (c) { return !HIDDEN_COURSES.has(c.id); }).map(function (c) { return { id: c.id, title: c.title }; }));
 
     const creators = NAMES.slice();
 
@@ -1913,7 +2432,7 @@
         const p = peekProgress(q.id);
         const favorite = !!(p && p.favorite);
         const statusChips =
-          (q.custom ? '<span class="badge badge-pending">' + escapeHtml(q.createdBy || "Өөрийн") + "</span>" : "") +
+          ((q.custom || q.createdBy) ? '<span class="badge badge-pending">' + escapeHtml(q.createdBy || "Өөрийн") + "</span>" : "") +
           (p && p.mistake ? '<span class="badge badge-bad">Алдаа</span>' : "") +
           (favorite ? '<span class="badge badge-star">Дуртай</span>' : "") +
           '<span class="badge">' + (p ? (p.strength || 0) + "/5" : "шинэ") + "</span>";
@@ -2048,19 +2567,6 @@
             "</div>";
           }).join("") +
         "</div>" +
-      "</section>" +
-
-      '<section class="card">' +
-        '<div class="card-head"><h2>Сүүлийн үйл ажиллагаа</h2></div>' +
-        (state.activity.length
-          ? '<ul class="activity-list">' + state.activity.slice(0, 12).map(function (item) {
-              return '<li class="activity-item">' +
-                '<span class="activity-icon">' + activityIcon(item.type) + "</span>" +
-                '<span class="activity-body"><strong>' + escapeHtml(item.title || "") + (item.user ? " · " + escapeHtml(item.user) : "") + "</strong>" + (item.detail ? "<span>" + escapeHtml(item.detail) + "</span>" : "") + "</span>" +
-                '<span class="activity-time">' + timeAgo(item.at) + "</span>" +
-              "</li>";
-            }).join("") + "</ul>"
-          : '<p class="muted">Одоогоор үйл ажиллагаа байхгүй.</p>') +
       "</section>";
   }
 
@@ -2094,6 +2600,21 @@
           '<p class="hint">0 минут гэдэг нь хугацаагүй шалгалт гэсэн үг.</p>' +
         "</section>" +
 
+        '<section class="card">' +
+          "<h2>AI шалгалт (үнэгүй API)</h2>" +
+          '<p class="muted">Өгөгдмөл: Pollinations — түлхүүр хэрэггүй, хязгаарлалттай (ойролцоогоор 45 секундэд 1). Илүү тогтвортой ажиллуулах бол <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>-оос үнэгүй Gemini түлхүүр авч доор оруулна уу. Түлхүүр зөвхөн энэ хөтчид хадгалагдана, Firebase-д синхрончлогдохгүй.</p>' +
+          '<div class="form-grid">' +
+            '<label class="field"><span>Хангагч</span><select id="aiProvider" class="select">' +
+              '<option value="pollinations"' + (getAiSettings().provider === "pollinations" ? " selected" : "") + ">Pollinations (түлхүүргүй)</option>" +
+              '<option value="gemini"' + (getAiSettings().provider === "gemini" ? " selected" : "") + ">Google Gemini (үнэгүй түлхүүр)</option>" +
+            "</select></label>" +
+            '<label class="field"><span>API түлхүүр (Gemini)</span><input id="aiApiKey" type="password" autocomplete="off" placeholder="' + (getAiSettings().key ? "Хадгалагдсан түлхүүр байна" : "Gemini API түлхүүрээ энд оруулна уу") + '"></label>' +
+          "</div>" +
+          '<div class="settings-actions">' +
+            '<button class="btn btn-primary" type="button" data-action="ai-save">Хадгалах</button>' +
+            '<button class="btn btn-ghost" type="button" data-action="ai-clear">Устгах</button>' +
+          "</div>" +
+        "</section>" +
         '<section class="card">' +
           "<h2>Firebase (хамтын горим)</h2>" +
           '<p class="muted">Firebase төслийн <strong>firebaseConfig</strong> обьектыг бүтнээр нь буулгаж «Холбох» дарна уу. Тохиргоо энэ хөтчид хадгалагдана. Бүх зочлогчдод автоматаар холбогдохын тулд тохиргоог <strong>js/firebase-config.js</strong> файлд оруулах шаардлагатай.</p>' +
@@ -2174,6 +2695,31 @@
     window.setTimeout(function () { window.location.reload(); }, 500);
   }
 
+  function saveAiSettings() {
+    const providerEl = document.getElementById("aiProvider");
+    const keyEl = document.getElementById("aiApiKey");
+    const provider = providerEl && providerEl.value === "gemini" ? "gemini" : "pollinations";
+    try {
+      window.localStorage.setItem(AI_PROVIDER_KEY, provider);
+      const typed = keyEl ? keyEl.value.trim() : "";
+      if (typed) window.localStorage.setItem(AI_KEY_KEY, typed);
+    } catch (error) {
+      toast("Хадгалж чадсангүй");
+      return;
+    }
+    toast("AI тохиргоо хадгалагдлаа");
+    renderSettings();
+  }
+
+  function clearAiSettings() {
+    try {
+      window.localStorage.removeItem(AI_PROVIDER_KEY);
+      window.localStorage.removeItem(AI_KEY_KEY);
+    } catch (error) { /* ignore */ }
+    toast("AI тохиргоо устгагдлаа");
+    renderSettings();
+  }
+
   function exportData() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -2245,6 +2791,8 @@
     if (action === "menu-toggle") { toggleMobileNav(); return; }
     if (action === "select-user") { selectUser(element.getAttribute("data-name")); return; }
     if (action === "switch-user") { switchUser(); return; }
+    if (action === "ai-save") { saveAiSettings(); return; }
+    if (action === "ai-clear") { clearAiSettings(); return; }
     if (action === "fb-connect") { connectFirebaseFromSettings(); return; }
     if (action === "fb-disconnect") { disconnectFirebase(); return; }
     if (action === "custom-toggle") {
@@ -2266,6 +2814,7 @@
       const qid = element.getAttribute("data-qid");
       const favorite = toggleFavorite(qid);
       if (route === "study") renderStudyView();
+      else if (route === "oral") renderOralView();
       else if (route === "cards") renderFlashView();
       else if (route === "bank") renderBankList();
       toast(favorite ? "Дуртай асуултад нэмлээ" : "Дуртайгаас хаслаа");
@@ -2282,6 +2831,12 @@
     else if (action === "study-next") moveStudy(1);
     else if (action === "study-shuffle") shuffleStudyRemaining();
     else if (action === "study-new") { startStudySession(null); renderStudyView(); }
+    else if (action === "oral-mic") toggleOralMic();
+    else if (action === "oral-check") checkOral();
+    else if (action === "oral-retry") retryOralAnswer();
+    else if (action === "oral-prev") moveOral(-1);
+    else if (action === "oral-next") moveOral(1);
+    else if (action === "oral-new") { stopOralListening(); startOralSession(); renderOralView(); }
 
     else if (action === "flash-flip") {
       const item = flashState.items[flashState.index];
@@ -2374,6 +2929,11 @@
 
     if (target.id === "cfOptions") {
       populateCorrectOptions();
+      return;
+    }
+
+    if (target.id === "oralText" && oralState && !oralState.finished) {
+      oralState.items[oralState.index].transcript = target.value;
       return;
     }
 
