@@ -37,6 +37,8 @@
   let studyState = null;
   let flashState = null;
   let examState = null;
+  let customFormOpen = false;
+  let editingCustomId = null;
   let examTimer = null;
   let bankFilter = { course: "all", topic: "all", type: "all", search: "" };
   let clockStart = Date.now();
@@ -173,6 +175,7 @@
       upload: '<path d="M12 21V9"/><path d="m7 14 5-5 5 5"/><path d="M5 3h14"/>',
       trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 15H6L5 6"/>',
       play: '<path d="m7 4 13 8-13 8V4z"/>',
+      plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
       flip: '<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/>'
     };
     return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || "") + "</svg>";
@@ -192,7 +195,7 @@
      2. Асуултын сан
      ========================================================= */
 
-  function buildBank() {
+  function buildBank(customItems) {
     const items = [];
 
     COURSES.forEach(function (course) {
@@ -258,12 +261,43 @@
       });
     });
 
+    (customItems || []).forEach(function (item) {
+      if (!item || !item.prompt || !item.courseId) return;
+      const course = COURSES.find(function (c) { return c.id === item.courseId; });
+      if (!course) return;
+      const isChoice = item.type === "choice";
+      const options = isChoice && Array.isArray(item.options) ? item.options.slice() : [];
+      let correctIndex = -1;
+      if (isChoice && options.length) {
+        correctIndex = Number.isInteger(item.correctIndex) && item.correctIndex >= 0 && item.correctIndex < options.length ? item.correctIndex : 0;
+      }
+      items.push({
+        id: item.id,
+        courseId: item.courseId,
+        course: course.title,
+        topicId: item.topicId || "custom",
+        topic: item.topic || "Өөрийн асуулт",
+        type: isChoice ? "choice" : "short",
+        prompt: item.prompt,
+        answer: isChoice ? (options[correctIndex] || "") : (item.answer || ""),
+        options: options,
+        correctIndex: correctIndex,
+        explanation: item.explanation || "",
+        custom: true
+      });
+    });
+
     items.forEach(function (item, index) { item.number = index + 1; });
     return items;
   }
 
-  const BANK = buildBank();
-  const BY_ID = new Map(BANK.map(function (q) { return [q.id, q]; }));
+  let BANK = [];
+  let BY_ID = new Map();
+
+  function rebuildBank(customItems) {
+    BANK = buildBank(customItems || []);
+    BY_ID = new Map(BANK.map(function (q) { return [q.id, q]; }));
+  }
   const COURSE_TITLES = new Map(COURSES.map(function (c) { return [c.id, c.title]; }));
 
   const TOPIC_NOTES = [];
@@ -296,6 +330,7 @@
     return {
       version: VERSION,
       progress: {},
+      custom: [],
       exams: [],
       activity: [],
       totals: { seconds: 0 },
@@ -312,6 +347,7 @@
       return {
         version: VERSION,
         progress: parsed.progress || {},
+        custom: Array.isArray(parsed.custom) ? parsed.custom : [],
         exams: Array.isArray(parsed.exams) ? parsed.exams : [],
         activity: Array.isArray(parsed.activity) ? parsed.activity : [],
         totals: Object.assign({}, base.totals, parsed.totals || {}),
@@ -323,6 +359,7 @@
   }
 
   let state = loadState();
+  rebuildBank(state.custom);
 
   function save() {
     try {
@@ -1326,11 +1363,189 @@
     return Array.from(seen.values());
   }
 
+  function customTopicId(topic) {
+    const slug = String(topic || "").trim().toLowerCase()
+      .replace(/[\s\/]+/g, "-")
+      .replace(/[:#?%"]/g, "")
+      .replace(/-+/g, "-");
+    return "custom-" + (slug || "topic");
+  }
+
+  function populateCorrectOptions(keepIndex) {
+    const optionsEl = document.getElementById("cfOptions");
+    const correctEl = document.getElementById("cfCorrect");
+    if (!optionsEl || !correctEl) return;
+    const lines = optionsEl.value.split("\n").map(function (line) { return line.trim(); }).filter(Boolean);
+    const previous = keepIndex != null ? keepIndex : Number(correctEl.value);
+    correctEl.innerHTML = lines.length
+      ? lines.map(function (line, index) {
+          return '<option value="' + index + '"' + (index === previous ? " selected" : "") + ">" +
+            String.fromCharCode(0x410 + index) + ". " + escapeHtml(line) + "</option>";
+        }).join("")
+      : '<option value="">Сонголтуудыг эхлээд оруулна уу</option>';
+  }
+
+  function syncCustomTypeFields() {
+    const typeEl = document.getElementById("cfType");
+    if (!typeEl) return;
+    const isChoice = typeEl.value === "choice";
+    const shortWrap = document.getElementById("cfShortWrap");
+    const choiceWrap = document.getElementById("cfChoiceWrap");
+    const correctWrap = document.getElementById("cfCorrectWrap");
+    if (shortWrap) shortWrap.hidden = isChoice;
+    if (choiceWrap) choiceWrap.hidden = !isChoice;
+    if (correctWrap) correctWrap.hidden = !isChoice;
+  }
+
+  function renderCustomForm() {
+    const item = editingCustomId
+      ? (state.custom || []).find(function (c) { return c.id === editingCustomId; }) || null
+      : null;
+    const defaultCourse = COURSES.some(function (c) { return c.id === "samsug"; })
+      ? "samsug"
+      : (COURSES[0] ? COURSES[0].id : "");
+    const selectedCourse = item ? item.courseId : defaultCourse;
+    const type = item && item.type === "choice" ? "choice" : "short";
+    const options = item && Array.isArray(item.options) ? item.options : [];
+    const courseOptionsHtml = COURSES.map(function (c) {
+      return '<option value="' + escapeHtml(c.id) + '"' + (c.id === selectedCourse ? " selected" : "") + ">" + escapeHtml(c.title) + "</option>";
+    }).join("");
+    const correctOptionsHtml = options.length
+      ? options.map(function (line, index) {
+          return '<option value="' + index + '"' + (item && index === item.correctIndex ? " selected" : "") + ">" +
+            String.fromCharCode(0x410 + index) + ". " + escapeHtml(line) + "</option>";
+        }).join("")
+      : '<option value="">Сонголтуудыг эхлээд оруулна уу</option>';
+
+    return '<section class="card custom-form" id="customFormWrap">' +
+      '<div class="card-head"><h2>' + (item ? "Асуултыг засах" : "Шинэ асуулт нэмэх") + "</h2></div>" +
+      '<div class="form-grid">' +
+        '<label class="field"><span>Хичээл</span><select id="cfCourse" class="select">' + courseOptionsHtml + "</select></label>" +
+        '<label class="field"><span>Сэдэв</span><input id="cfTopic" type="text" placeholder="Жишээ: 5 гэм" value="' + escapeHtml(item ? item.topic : "") + '"></label>' +
+        '<label class="field"><span>Төрөл</span><select id="cfType" class="select">' +
+          '<option value="short"' + (type === "short" ? " selected" : "") + ">Богино хариулт</option>" +
+          '<option value="choice"' + (type === "choice" ? " selected" : "") + ">Сонголттой</option>" +
+        "</select></label>" +
+        '<label class="field" id="cfCorrectWrap"' + (type === "choice" ? "" : " hidden") + '><span>Зөв хариулт</span><select id="cfCorrect" class="select">' + correctOptionsHtml + "</select></label>" +
+      "</div>" +
+      '<label class="field"><span>Асуулт</span><textarea id="cfPrompt" rows="3" placeholder="Асуултыг энд бичнэ үү…">' + escapeHtml(item ? item.prompt : "") + "</textarea></label>" +
+      '<label class="field" id="cfShortWrap"' + (type === "short" ? "" : " hidden") + '><span>Хариулт</span><textarea id="cfAnswer" rows="4" placeholder="Хариултыг энд бичнэ үү…">' + escapeHtml(item ? item.answer : "") + "</textarea></label>" +
+      '<label class="field" id="cfChoiceWrap"' + (type === "choice" ? "" : " hidden") + '><span>Сонголтууд (мөр бүрт нэг)</span><textarea id="cfOptions" rows="4" placeholder="Эхний сонголт&#10;Хоёр дахь сонголт&#10;Гурав дахь сонголт">' + escapeHtml(options.join("\n")) + "</textarea></label>" +
+      '<label class="field"><span>Тайлбар (сонголтоор)</span><input id="cfExplanation" type="text" placeholder="Нэмэлт тайлбар" value="' + escapeHtml(item ? (item.explanation || "") : "") + '"></label>' +
+      '<div class="settings-actions">' +
+        '<button class="btn btn-primary" type="button" data-action="custom-save">' + (item ? "Засах" : "Нэмэх") + "</button>" +
+        '<button class="btn btn-ghost" type="button" data-action="custom-cancel">Болих</button>' +
+      "</div>" +
+    "</section>";
+  }
+
+  function saveCustomQuestion() {
+    if (!Array.isArray(state.custom)) state.custom = [];
+
+    const courseEl = document.getElementById("cfCourse");
+    const topicEl = document.getElementById("cfTopic");
+    const typeEl = document.getElementById("cfType");
+    const promptEl = document.getElementById("cfPrompt");
+    const answerEl = document.getElementById("cfAnswer");
+    const optionsEl = document.getElementById("cfOptions");
+    const correctEl = document.getElementById("cfCorrect");
+    const explanationEl = document.getElementById("cfExplanation");
+    if (!courseEl || !promptEl) return;
+
+    const prompt = promptEl.value.trim();
+    if (!prompt) { toast("Асуултыг оруулна уу"); promptEl.focus(); return; }
+
+    const courseId = courseEl.value;
+    const topic = (topicEl && topicEl.value.trim()) || "Өөрийн асуулт";
+    const type = typeEl && typeEl.value === "choice" ? "choice" : "short";
+    let answer = "";
+    let options = [];
+    let correctIndex = -1;
+
+    if (type === "choice") {
+      options = optionsEl ? optionsEl.value.split("\n").map(function (line) { return line.trim(); }).filter(Boolean) : [];
+      if (options.length < 2) { toast("Сонголттой асуултад дор хаяж 2 сонголт оруулна уу"); return; }
+      correctIndex = correctEl ? Number(correctEl.value) : -1;
+      if (!Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex >= options.length) {
+        toast("Зөв хариултыг сонгоно уу");
+        return;
+      }
+      answer = options[correctIndex];
+    } else {
+      answer = answerEl ? answerEl.value.trim() : "";
+      if (!answer) { toast("Хариултыг оруулна уу"); if (answerEl) answerEl.focus(); return; }
+    }
+
+    const payload = {
+      courseId: courseId,
+      topicId: customTopicId(topic),
+      topic: topic,
+      type: type,
+      prompt: prompt,
+      answer: answer,
+      options: options,
+      correctIndex: correctIndex,
+      explanation: explanationEl ? explanationEl.value.trim() : ""
+    };
+
+    const existingIndex = editingCustomId
+      ? state.custom.findIndex(function (item) { return item.id === editingCustomId; })
+      : -1;
+
+    if (existingIndex >= 0) {
+      state.custom[existingIndex] = Object.assign({}, state.custom[existingIndex], payload);
+    } else {
+      state.custom.push(Object.assign({
+        id: "custom-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1000000).toString(36),
+        createdAt: Date.now()
+      }, payload));
+    }
+
+    rebuildBank(state.custom);
+    save();
+    customFormOpen = false;
+    editingCustomId = null;
+    bankFilter = { course: "all", topic: "all", type: "all", search: "" };
+    render();
+    toast(existingIndex >= 0 ? "Асуулт засагдлаа" : "Асуулт нэмлээ");
+  }
+
+  function startEditCustom(id) {
+    const item = (state.custom || []).find(function (c) { return c.id === id; });
+    if (!item) return;
+    editingCustomId = id;
+    customFormOpen = true;
+    renderBank();
+    const wrap = document.getElementById("customFormWrap");
+    if (wrap) wrap.scrollIntoView({ behavior: "smooth", block: "start" });
+    const promptEl = document.getElementById("cfPrompt");
+    if (promptEl) promptEl.focus({ preventScroll: true });
+  }
+
+  function deleteCustomQuestion(id) {
+    const item = (state.custom || []).find(function (c) { return c.id === id; });
+    if (!item) return;
+    if (!window.confirm("Энэ асуултыг устгах уу?")) return;
+    state.custom = state.custom.filter(function (c) { return c.id !== id; });
+    if (editingCustomId === id) {
+      editingCustomId = null;
+      customFormOpen = false;
+    }
+    studyState = null;
+    flashState = null;
+    rebuildBank(state.custom);
+    save();
+    render();
+    toast("Асуулт устгагдлаа");
+  }
+
   function renderBank() {
     const courseOptions = [{ id: "all", title: "Бүх хичээл" }].concat(COURSES.map(function (c) { return { id: c.id, title: c.title }; }));
 
     mainEl.innerHTML =
-      pageHead("Асуултын сан", "Бүх асуулт", "Хичээл, сэдэв, төрлөөр шүүж, асуулт, хариултаа хайж олоорой.") +
+      pageHead("Асуултын сан", "Бүх асуулт", "Хичээл, сэдэв, төрлөөр шүүж, асуулт, хариултаа хайж олоорой.",
+        '<button class="btn btn-primary" type="button" data-action="custom-toggle">' + icon("plus") + " Асуулт нэмэх</button>") +
+      (customFormOpen ? renderCustomForm() : "") +
       '<div class="card toolbar">' +
         '<label class="search">' + icon("search") +
           '<input id="bankSearch" type="search" placeholder="Асуулт, хариулт хайх…" value="' + escapeHtml(bankFilter.search) + '" autocomplete="off">' +
@@ -1388,6 +1603,7 @@
         const p = peekProgress(q.id);
         const favorite = !!(p && p.favorite);
         const statusChips =
+          (q.custom ? '<span class="badge badge-pending">Өөрийн</span>' : "") +
           (p && p.mistake ? '<span class="badge badge-bad">Алдаа</span>' : "") +
           (favorite ? '<span class="badge badge-star">Дуртай</span>' : "") +
           '<span class="badge">' + (p ? (p.strength || 0) + "/5" : "шинэ") + "</span>";
@@ -1403,9 +1619,15 @@
             '<div class="answer-box"><p class="answer-label">Хариулт</p><div class="answer-text">' + escapeHtml(q.answer).replace(/\n/g, "<br>") + "</div>" +
               (q.explanation ? '<p class="answer-note">' + escapeHtml(q.explanation) + "</p>" : "") +
             "</div>" +
-            '<div class="q-actions"><button class="btn btn-ghost btn-sm" type="button" data-action="favorite" data-qid="' + escapeHtml(q.id) + '" aria-pressed="' + favorite + '">' +
-              icon("star") + " " + (favorite ? "Дуртайгаас хасах" : "Дуртайд хадгалах") +
-            "</button></div>" +
+            '<div class="q-actions">' +
+              '<button class="btn btn-ghost btn-sm" type="button" data-action="favorite" data-qid="' + escapeHtml(q.id) + '" aria-pressed="' + favorite + '">' +
+                icon("star") + " " + (favorite ? "Дуртайгаас хасах" : "Дуртайд хадгалах") +
+              "</button>" +
+              (q.custom
+                ? '<button class="btn btn-secondary btn-sm" type="button" data-action="custom-edit" data-qid="' + escapeHtml(q.id) + '">Засах</button>' +
+                  '<button class="btn btn-danger btn-sm" type="button" data-action="custom-delete" data-qid="' + escapeHtml(q.id) + '">Устгах</button>'
+                : "") +
+            "</div>" +
           "</div>" +
         "</details>";
       }).join("") + "</div>";
@@ -1604,11 +1826,13 @@
         state = {
           version: VERSION,
           progress: parsed.progress || {},
+          custom: Array.isArray(parsed.custom) ? parsed.custom : [],
           exams: Array.isArray(parsed.exams) ? parsed.exams : [],
           activity: Array.isArray(parsed.activity) ? parsed.activity : [],
           totals: Object.assign({}, base.totals, parsed.totals || {}),
           settings: Object.assign({}, base.settings, parsed.settings || {})
         };
+        rebuildBank(state.custom);
         save();
         render();
         toast("Өгөгдөл орууллаа");
@@ -1625,6 +1849,9 @@
       window.localStorage.removeItem(STORAGE_KEY);
     } catch (error) { /* ignore */ }
     state = defaultState();
+    rebuildBank(state.custom);
+    customFormOpen = false;
+    editingCustomId = null;
     studyState = null;
     flashState = null;
     examState = null;
@@ -1639,6 +1866,21 @@
 
   function onAction(action, element) {
     if (action === "menu-toggle") { toggleMobileNav(); return; }
+    if (action === "custom-toggle") {
+      customFormOpen = !customFormOpen;
+      if (!customFormOpen) editingCustomId = null;
+      renderBank();
+      return;
+    }
+    if (action === "custom-cancel") {
+      customFormOpen = false;
+      editingCustomId = null;
+      renderBank();
+      return;
+    }
+    if (action === "custom-save") { saveCustomQuestion(); return; }
+    if (action === "custom-edit") { startEditCustom(element.getAttribute("data-qid")); return; }
+    if (action === "custom-delete") { deleteCustomQuestion(element.getAttribute("data-qid")); return; }
     if (action === "favorite") {
       const qid = element.getAttribute("data-qid");
       const favorite = toggleFavorite(qid);
@@ -1749,6 +1991,11 @@
       return;
     }
 
+    if (target.id === "cfOptions") {
+      populateCorrectOptions();
+      return;
+    }
+
     if (target.id === "examAnswerInput" && examState) {
       examState.answers[examState.questions[examState.index].id] = target.value;
       refreshExamProgress();
@@ -1759,6 +2006,10 @@
     const target = event.target;
     if (!target) return;
 
+    if (target.id === "cfType") {
+      syncCustomTypeFields();
+      return;
+    }
     if (target.id === "bankCourse") {
       bankFilter.course = target.value;
       bankFilter.topic = "all";

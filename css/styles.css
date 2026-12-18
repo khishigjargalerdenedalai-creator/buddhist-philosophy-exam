@@ -1141,6 +1141,32 @@ button, a, summary { touch-action: manipulation; }
   font-size: .92em;
 }
 
+/* ---------- Өөрийн асуулт ---------- */
+
+.custom-form { margin-bottom: 18px; }
+
+.custom-form .field { margin-bottom: 14px; }
+
+.field textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.field textarea:focus {
+  outline: 3px solid rgba(20, 33, 61, .15);
+  outline-offset: 0;
+  border-color: var(--navy);
+}
+
 /* ---------- Статистик ---------- */
 
 .sparkline {
