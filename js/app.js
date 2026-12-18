@@ -1,82 +1,46 @@
 /*
- * Буддын гүн ухааны шалгалтын бэлтгэл
- * ------------------------------------
- * Материал: js/data.js
- * Явц: хөтчийн localStorage-д хадгалагдана.
+ * Лянхуа — Шалгалтын бэлтгэл
+ * -------------------------
+ * Офлайн, хувийн хэрэглээнд зориулсан нэг хуудаст вэб апп.
+ * Асуултын материал: js/data.js
+ * Хадгалалт: хөтчийн localStorage
  */
 (function () {
   "use strict";
 
-  const COURSES = Array.isArray(window.COURSE_DATA) ? window.COURSE_DATA : [];
-  const STORAGE_KEY = "buddhist-exam-prep-v1";
-  const TABS = [
-    { id: "notes", label: "Тэмдэглэл" },
-    { id: "cards", label: "Флаш карт" },
-    { id: "quiz", label: "Тест" }
-  ];
-  const OPTION_LETTERS = ["А", "Б", "В", "Г", "Д", "Е", "Ж", "З", "И", "К"];
+  /* =========================================================
+     1. Тогтмол утга ба туслах функцууд
+     ========================================================= */
 
-  const NOTE_EXAMPLE = [
-    "{",
-    '  id: "sedev-1",',
-    '  title: "Сэдвийн нэр",',
-    '  summary: "Товч тайлбар",',
-    "  notes: [",
-    '    "Эхний тэмдэглэл.",',
-    '    "**Тодруулсан** текст, *налуу*, `код`.",',
-    '    "- Жагсаалтын мөр"',
-    "  ],",
-    "  flashcards: [",
-    '    { front: "Асуулт", back: "Хариулт" }',
-    "  ],",
-    "  quiz: [",
-    "    {",
-    '      question: "Асуулт?",',
-    '      options: ["А", "Б", "В"],',
-    "      answer: 1,",
-    '      explanation: "Тайлбар."',
-    "    }",
-    "  ]",
-    "}"
-  ].join("\n");
+  const COURSES = Array.isArray(window.COURSE_DATA) ? window.COURSE_DATA : [];
+  const STORAGE_KEY = "buddhist-exam-app-v2";
+  const VERSION = 2;
+
+  const NAV = [
+    { id: "home", label: "Нүүр хуудас", hash: "#/" },
+    { id: "study", label: "Суралцах", hash: "#/study" },
+    { id: "exam", label: "Шалгалт", hash: "#/exam" },
+    { id: "cards", label: "Флаш карт", hash: "#/cards" },
+    { id: "mistakes", label: "Алдааны сан", hash: "#/mistakes" },
+    { id: "bank", label: "Асуултын сан", hash: "#/bank" },
+    { id: "stats", label: "Статистик", hash: "#/stats" },
+    { id: "settings", label: "Тохиргоо", hash: "#/settings" }
+  ];
 
   const mainEl = document.getElementById("main");
-  const navEl = document.getElementById("course-nav");
+  const navEl = document.getElementById("nav");
+  const topbarTitle = document.getElementById("topbarTitle");
+  const toastEl = document.getElementById("toast");
+  const sidebarEl = document.getElementById("sidebar");
 
-  let progress = loadProgress();
-  let deckState = null;
-  let quizState = null;
-
-  /* ---------------- Хадгалалт ---------------- */
-
-  function loadProgress() {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : {};
-    } catch (error) {
-      return {};
-    }
-  }
-
-  function saveProgress() {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
-    } catch (error) {
-      /* Хадгалах боломжгүй орчинд чимээгүй өнгөрнө. */
-    }
-  }
-
-  function getCourseProgress(courseId) {
-    if (!progress[courseId]) {
-      progress[courseId] = { seenCards: {}, quizBest: null };
-    }
-    if (!progress[courseId].seenCards) {
-      progress[courseId].seenCards = {};
-    }
-    return progress[courseId];
-  }
-
-  /* ---------------- Туслах функцууд ---------------- */
+  let route = "home";
+  let studyState = null;
+  let flashState = null;
+  let examState = null;
+  let examTimer = null;
+  let bankFilter = { course: "all", topic: "all", type: "all", search: "" };
+  let clockStart = Date.now();
+  let toastTimer = null;
 
   function escapeHtml(value) {
     return String(value == null ? "" : value)
@@ -86,6 +50,20 @@
       .replace(/"/g, "&quot;");
   }
 
+  function shuffle(array) {
+    for (let i = array.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = array[i];
+      array[i] = array[j];
+      array[j] = tmp;
+    }
+    return array;
+  }
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
   function formatInline(text) {
     return escapeHtml(text)
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -93,247 +71,7 @@
       .replace(/`([^`]+)`/g, "<code>$1</code>");
   }
 
-  function badgeFor(course) {
-    const badge = course.badge || String(course.title || "").trim().charAt(0);
-    return badge ? badge.toUpperCase() : "☸";
-  }
-
-  function courseHref(course, tab) {
-    return "#/course/" + encodeURIComponent(course.id) + "/" + (tab || "notes");
-  }
-
-  function topicKey(topic, index) {
-    return topic && topic.id ? topic.id : "topic-" + index;
-  }
-
-  function collectCards(course) {
-    const cards = [];
-    (course.topics || []).forEach(function (topic, topicIndex) {
-      if (!topic) return;
-      (topic.flashcards || []).forEach(function (card, cardIndex) {
-        if (!card) return;
-        cards.push({
-          id: course.id + ":" + topicKey(topic, topicIndex) + ":card-" + cardIndex,
-          topic: topic.title || "Сэдэв",
-          front: card.front || "",
-          back: card.back || ""
-        });
-      });
-    });
-    return cards;
-  }
-
-  function collectQuestions(course) {
-    const questions = [];
-    (course.topics || []).forEach(function (topic, topicIndex) {
-      if (!topic) return;
-      (topic.quiz || []).forEach(function (item, itemIndex) {
-        if (!item || !Array.isArray(item.options) || item.options.length === 0) return;
-        let answer = 0;
-        if (Number.isInteger(item.answer) && item.answer >= 0 && item.answer < item.options.length) {
-          answer = item.answer;
-        }
-        questions.push({
-          id: course.id + ":" + topicKey(topic, topicIndex) + ":quiz-" + itemIndex,
-          topic: topic.title || "Сэдэв",
-          question: item.question || "",
-          options: item.options.slice(),
-          answer: answer,
-          explanation: item.explanation || ""
-        });
-      });
-    });
-    return questions;
-  }
-
-  function courseStats(course) {
-    const topicCount = (course.topics || []).filter(Boolean).length;
-    const cardCount = collectCards(course).length;
-    const questionCount = collectQuestions(course).length;
-    const saved = progress[course.id];
-    const seen = saved && saved.seenCards ? Object.keys(saved.seenCards).length : 0;
-    return {
-      topicCount: topicCount,
-      cardCount: cardCount,
-      questionCount: questionCount,
-      seenCards: Math.min(seen, cardCount),
-      quizBest: saved && saved.quizBest ? saved.quizBest : null
-    };
-  }
-
-  /* ---------------- Зам (hash routing) ---------------- */
-
-  function parseHash() {
-    const parts = window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-    if (parts[0] === "course" && parts[1]) {
-      const tab = TABS.some(function (item) { return item.id === parts[2]; }) ? parts[2] : "notes";
-      return { view: "course", courseId: decodeURIComponent(parts[1]), tab: tab };
-    }
-    return { view: "home" };
-  }
-
-  function render() {
-    const route = parseHash();
-    renderNav(route);
-
-    if (route.view === "course") {
-      const course = COURSES.find(function (item) { return item.id === route.courseId; });
-      if (course) {
-        renderCourse(course, route.tab);
-        document.title = course.title + " — Буддын гүн ухаан";
-        return;
-      }
-    }
-
-    renderHome();
-    document.title = "Буддын гүн ухаан — Шалгалтын бэлтгэл";
-  }
-
-  /* ---------------- Цэс ---------------- */
-
-  function renderNav(route) {
-    const items = [
-      '<a class="nav-item' + (route.view === "home" ? " is-active" : "") + '" href="#/">' +
-        '<span class="nav-badge" aria-hidden="true">⌂</span>' +
-        '<span class="nav-label">Нүүр</span>' +
-      '</a>'
-    ];
-
-    COURSES.forEach(function (course) {
-      const active = route.view === "course" && route.courseId === course.id;
-      items.push(
-        '<a class="nav-item' + (active ? " is-active" : "") + '" href="' + courseHref(course) + '"' +
-          (active ? ' aria-current="page"' : "") + ">" +
-          '<span class="nav-badge" aria-hidden="true">' + escapeHtml(badgeFor(course)) + "</span>" +
-          '<span class="nav-label">' + escapeHtml(course.title) + "</span>" +
-        "</a>"
-      );
-    });
-
-    navEl.innerHTML = items.join("");
-  }
-
-  /* ---------------- Нүүр ---------------- */
-
-  function renderHome() {
-    const courseCards = COURSES.map(courseCardHtml).join("");
-
-    mainEl.innerHTML =
-      '<section class="hero">' +
-        '<p class="eyebrow">Шалгалтын бэлтгэл</p>' +
-        "<h1>Буддын гүн ухааны хичээлүүд</h1>" +
-        '<p class="lede">Хичээлээ сонгоод тэмдэглэлээ уншиж, флаш картаар цээжилж, тестээр өөрийгөө шалгаарай.</p>' +
-      "</section>" +
-      (COURSES.length
-        ? '<section class="course-grid">' + courseCards + "</section>"
-        : '<div class="empty"><div class="empty-icon" aria-hidden="true">☸</div><h2>Хичээл байхгүй байна</h2><p>js/data.js файлд хичээлээ нэмнэ үү.</p></div>') +
-      '<section class="how-to">' +
-        "<h2>Хэрхэн бэлдэх вэ</h2>" +
-        "<ol>" +
-          "<li>Тэмдэглэл хэсгээр хичээлийн материалаа давтана.</li>" +
-          "<li>Флаш картаар гол ойлголт, нэр томьёогоо цээжилнэ.</li>" +
-          "<li>Тест өгч мэдлэгээ шалгаад, алдсан асуултаа дахин уншина.</li>" +
-        "</ol>" +
-      "</section>" +
-      '<footer class="home-footer">' +
-        "<p>Явц таны хөтчид хадгалагдана.</p>" +
-        '<button class="link-btn" type="button" data-action="reset-progress">Хадгалсан явцыг цэвэрлэх</button>' +
-      "</footer>";
-  }
-
-  function courseCardHtml(course) {
-    const stats = courseStats(course);
-    const hasMaterial = stats.topicCount > 0 || stats.cardCount > 0 || stats.questionCount > 0;
-    const meta = hasMaterial
-      ? stats.topicCount + " сэдэв · " + stats.cardCount + " карт · " + stats.questionCount + " асуулт"
-      : "Материал удахгүй нэмэгдэнэ";
-    const percent = stats.cardCount ? Math.round((stats.seenCards / stats.cardCount) * 100) : 0;
-
-    return (
-      '<a class="course-card" href="' + courseHref(course) + '">' +
-        '<span class="course-card-badge" aria-hidden="true">' + escapeHtml(badgeFor(course)) + "</span>" +
-        '<span class="course-card-body">' +
-          "<h2>" + escapeHtml(course.title) + "</h2>" +
-          '<p class="course-card-desc">' + escapeHtml(course.description || "Тэмдэглэл, флаш карт, тест") + "</p>" +
-          '<p class="course-card-meta">' + meta + "</p>" +
-          (stats.quizBest
-            ? '<p class="course-card-best">Тестийн дээд дүн: ' + stats.quizBest.correct + "/" + stats.quizBest.total + "</p>"
-            : "") +
-          (stats.cardCount
-            ? '<span class="mini-progress" aria-hidden="true"><span style="width:' + percent + '%"></span></span>'
-            : "") +
-        "</span>" +
-        '<span class="course-card-arrow" aria-hidden="true">→</span>' +
-      "</a>"
-    );
-  }
-
-  /* ---------------- Хичээлийн хуудас ---------------- */
-
-  function renderCourse(course, tab) {
-    const tabs = TABS.map(function (item) {
-      const active = item.id === tab;
-      return '<a class="tab' + (active ? " is-active" : "") + '" href="' + courseHref(course, item.id) + '"' +
-        (active ? ' aria-current="page"' : "") + ">" + item.label + "</a>";
-    }).join("");
-
-    mainEl.innerHTML =
-      '<header class="course-head">' +
-        '<a class="back-link" href="#/">← Бүх хичээл</a>' +
-        '<div class="course-title-row">' +
-          '<span class="course-badge" aria-hidden="true">' + escapeHtml(badgeFor(course)) + "</span>" +
-          '<div class="course-title-text">' +
-            "<h1>" + escapeHtml(course.title) + "</h1>" +
-            "<p>" + escapeHtml(course.description || "Хичээлийн материал, тэмдэглэл, тест") + "</p>" +
-          "</div>" +
-        "</div>" +
-        '<nav class="tabs" aria-label="Хичээлийн хэсгүүд">' + tabs + "</nav>" +
-      "</header>" +
-      '<section class="tab-panel" id="tab-panel"></section>';
-
-    const panel = document.getElementById("tab-panel");
-    if (tab === "cards") renderCardsTab(course, panel);
-    else if (tab === "quiz") renderQuizTab(course, panel);
-    else renderNotesTab(course, panel);
-  }
-
-  /* ---------------- Тэмдэглэл ---------------- */
-
-  function renderNotesTab(course, panel) {
-    const topics = (course.topics || []).filter(function (topic) {
-      return topic && topic.title;
-    });
-
-    if (!topics.length) {
-      panel.innerHTML = emptyState({
-        icon: "✎",
-        title: "Тэмдэглэл хараахан ороогүй",
-        text: "Энэ хичээлийн тэмдэглэл удахгүй нэмэгдэнэ. js/data.js файлын topics массивт нэмж болно.",
-        code: NOTE_EXAMPLE
-      });
-      return;
-    }
-
-    panel.innerHTML =
-      '<div class="panel-toolbar">' +
-        '<p class="panel-meta">' + topics.length + " сэдэв</p>" +
-        '<button class="btn btn-ghost" type="button" data-action="print">Хэвлэх</button>' +
-      "</div>" +
-      topics.map(function (topic) {
-        const hasNotes = topic.notes && topic.notes.length;
-        return '<article class="topic-card">' +
-          '<header class="topic-head">' +
-            "<h2>" + escapeHtml(topic.title || "Сэдэв") + "</h2>" +
-            (topic.summary ? "<p>" + escapeHtml(topic.summary) + "</p>" : "") +
-          "</header>" +
-          (hasNotes
-            ? '<div class="notes">' + renderNotes(topic.notes) + "</div>"
-            : '<p class="topic-pending">Энэ сэдвийн материал удахгүй нэмэгдэнэ.</p>') +
-        "</article>";
-      }).join("");
-  }
-
-  function renderNotes(notes) {
+  function renderNoteLines(notes) {
     const html = [];
     let listItems = [];
 
@@ -344,7 +82,7 @@
       }
     }
 
-    notes.forEach(function (note) {
+    (notes || []).forEach(function (note) {
       const line = String(note == null ? "" : note);
       if (/^-\s+/.test(line)) {
         listItems.push("<li>" + formatInline(line.replace(/^-\s+/, "")) + "</li>");
@@ -358,335 +96,1699 @@
     return html.join("");
   }
 
-  function emptyState(options) {
+  function formatClock(ms) {
+    if (ms == null) return "∞";
+    const total = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = function (n) { return String(n).padStart(2, "0"); };
+    return h > 0 ? h + ":" + pad(m) + ":" + pad(s) : pad(m) + ":" + pad(s);
+  }
+
+  function formatDuration(seconds) {
+    const total = Math.max(0, Math.round(seconds || 0));
+    if (total < 60) return total + " сек";
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    if (h > 0) return h + " цаг " + m + " мин";
+    return m + " мин";
+  }
+
+  function timeAgo(timestamp) {
+    if (!timestamp) return "";
+    const diff = Math.max(1, Math.round((Date.now() - timestamp) / 1000));
+    if (diff < 60) return "саяхан";
+    const minutes = Math.round(diff / 60);
+    if (minutes < 60) return minutes + " мин өмнө";
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return hours + " цаг өмнө";
+    const days = Math.round(hours / 24);
+    if (days < 30) return days + " өдөр өмнө";
+    return new Date(timestamp).toLocaleDateString("mn-MN");
+  }
+
+  function normalizeText(value) {
+    return String(value || "")
+      .toLowerCase()
+      .replace(/[.,;:!?()[\]{}«»"'`–—\-_/\\|]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function autoGradeShort(userAnswer, reference) {
+    const user = normalizeText(userAnswer);
+    const ref = normalizeText(reference);
+    if (!user) return false;
+    if (!ref) return null;
+    if (user === ref) return true;
+    if (user.length >= 5 && ref.includes(user)) return true;
+    const tokens = user.split(" ").filter(function (token) { return token.length > 1; });
+    if (tokens.length >= 2) {
+      const matched = tokens.filter(function (token) { return ref.includes(token); }).length;
+      if (matched / tokens.length >= 0.75) return true;
+    }
+    return null;
+  }
+
+  function icon(name) {
+    const paths = {
+      home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/>',
+      study: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+      exam: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="m9 12 2 2 4-4"/>',
+      cards: '<rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/>',
+      mistakes: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/>',
+      bank: '<path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/>',
+      stats: '<path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>',
+      settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+      star: '<path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9L12 3z"/>',
+      check: '<path d="m5 12 5 5L20 7"/>',
+      x: '<path d="M6 6l12 12"/><path d="M18 6 6 18"/>',
+      left: '<path d="m15 18-6-6 6-6"/>',
+      right: '<path d="m9 18 6-6-6-6"/>',
+      shuffle: '<path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="m4 4 5 5"/>',
+      clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
+      search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+      download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+      upload: '<path d="M12 21V9"/><path d="m7 14 5-5 5 5"/><path d="M5 3h14"/>',
+      trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 15H6L5 6"/>',
+      play: '<path d="m7 4 13 8-13 8V4z"/>',
+      flip: '<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/>'
+    };
+    return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || "") + "</svg>";
+  }
+
+  function toast(message) {
+    if (!toastEl) return;
+    toastEl.textContent = message;
+    toastEl.classList.add("is-visible");
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(function () {
+      toastEl.classList.remove("is-visible");
+    }, 2200);
+  }
+
+  /* =========================================================
+     2. Асуултын сан
+     ========================================================= */
+
+  function buildBank() {
+    const items = [];
+
+    COURSES.forEach(function (course) {
+      (course.topics || []).forEach(function (topic, topicIndex) {
+        if (!topic) return;
+        const topicId = topic.id || "topic-" + topicIndex;
+        const topicTitle = topic.title || "Сэдэв";
+
+        (topic.quiz || []).forEach(function (item, index) {
+          if (!item || !Array.isArray(item.options) || !item.options.length) return;
+          let answer = 0;
+          if (Number.isInteger(item.answer) && item.answer >= 0 && item.answer < item.options.length) {
+            answer = item.answer;
+          }
+          items.push({
+            id: course.id + ":" + topicId + ":quiz-" + index,
+            courseId: course.id,
+            course: course.title,
+            topicId: topicId,
+            topic: topicTitle,
+            type: "choice",
+            prompt: item.question || "",
+            answer: item.options[answer] || "",
+            options: item.options.slice(),
+            correctIndex: answer,
+            explanation: item.explanation || ""
+          });
+        });
+
+        (topic.qa || []).forEach(function (item, index) {
+          if (!item || !item.q) return;
+          items.push({
+            id: course.id + ":" + topicId + ":qa-" + index,
+            courseId: course.id,
+            course: course.title,
+            topicId: topicId,
+            topic: topicTitle,
+            type: "short",
+            prompt: item.q,
+            answer: item.a || "",
+            options: [],
+            correctIndex: -1,
+            explanation: ""
+          });
+        });
+
+        (topic.flashcards || []).forEach(function (item, index) {
+          if (!item || !item.front) return;
+          items.push({
+            id: course.id + ":" + topicId + ":card-" + index,
+            courseId: course.id,
+            course: course.title,
+            topicId: topicId,
+            topic: topicTitle,
+            type: "short",
+            prompt: item.front,
+            answer: item.back || "",
+            options: [],
+            correctIndex: -1,
+            explanation: ""
+          });
+        });
+      });
+    });
+
+    items.forEach(function (item, index) { item.number = index + 1; });
+    return items;
+  }
+
+  const BANK = buildBank();
+  const BY_ID = new Map(BANK.map(function (q) { return [q.id, q]; }));
+  const COURSE_TITLES = new Map(COURSES.map(function (c) { return [c.id, c.title]; }));
+
+  const TOPIC_NOTES = [];
+  COURSES.forEach(function (course) {
+    (course.topics || []).forEach(function (topic, topicIndex) {
+      if (!topic) return;
+      const topicId = topic.id || "topic-" + topicIndex;
+      const hasNotes = (topic.notes && topic.notes.length) || topic.summary;
+      if (!hasNotes) return;
+      TOPIC_NOTES.push({
+        courseId: course.id,
+        course: course.title,
+        topicId: topicId,
+        title: topic.title || "Сэдэв",
+        summary: topic.summary || "",
+        notes: topic.notes || []
+      });
+    });
+  });
+
+  function findQuestion(id) {
+    return BY_ID.get(id) || null;
+  }
+
+  /* =========================================================
+     3. Хадгалалт ба явц
+     ========================================================= */
+
+  function defaultState() {
+    return {
+      version: VERSION,
+      progress: {},
+      exams: [],
+      activity: [],
+      totals: { seconds: 0 },
+      settings: { examCount: 10, examMinutes: 20, studySize: 10 }
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return defaultState();
+      const parsed = JSON.parse(raw);
+      const base = defaultState();
+      return {
+        version: VERSION,
+        progress: parsed.progress || {},
+        exams: Array.isArray(parsed.exams) ? parsed.exams : [],
+        activity: Array.isArray(parsed.activity) ? parsed.activity : [],
+        totals: Object.assign({}, base.totals, parsed.totals || {}),
+        settings: Object.assign({}, base.settings, parsed.settings || {})
+      };
+    } catch (error) {
+      return defaultState();
+    }
+  }
+
+  let state = loadState();
+
+  function save() {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (error) {
+      toast("Хадгалах боломжгүй байна");
+    }
+  }
+
+  function getProgress(id) {
+    if (!state.progress[id]) {
+      state.progress[id] = {
+        strength: 0,
+        correct: 0,
+        wrong: 0,
+        mistake: false,
+        favorite: false,
+        lastReviewed: null,
+        lastResult: null
+      };
+    }
+    return state.progress[id];
+  }
+
+  function peekProgress(id) {
+    return state.progress[id] || null;
+  }
+
+  function strengthOf(question) {
+    const p = peekProgress(question.id);
+    return p ? p.strength || 0 : 0;
+  }
+
+  function isMastered(question) {
+    return strengthOf(question) >= 4;
+  }
+
+  function isDue(question) {
+    const p = peekProgress(question.id);
+    return !p || (p.strength || 0) <= 2;
+  }
+
+  function isMistake(question) {
+    const p = peekProgress(question.id);
+    return !!(p && p.mistake);
+  }
+
+  function isFavorite(question) {
+    const p = peekProgress(question.id);
+    return !!(p && p.favorite);
+  }
+
+  function overallPercent() {
+    if (!BANK.length) return 0;
+    const sum = BANK.reduce(function (total, q) { return total + strengthOf(q); }, 0);
+    return Math.round((sum / (BANK.length * 5)) * 100);
+  }
+
+  function masteryCount() {
+    return BANK.filter(isMastered).length;
+  }
+
+  function dueCount() {
+    return BANK.filter(isDue).length;
+  }
+
+  function mistakeQuestions() {
+    return BANK.filter(isMistake);
+  }
+
+  function statsSnapshot() {
+    let correct = 0;
+    let wrong = 0;
+    let favorites = 0;
+    let seen = 0;
+    BANK.forEach(function (q) {
+      const p = peekProgress(q.id);
+      if (!p) return;
+      correct += p.correct || 0;
+      wrong += p.wrong || 0;
+      if (p.favorite) favorites += 1;
+      if (p.lastReviewed) seen += 1;
+    });
+    return {
+      correct: correct,
+      wrong: wrong,
+      accuracy: correct + wrong ? Math.round((correct / (correct + wrong)) * 100) : 0,
+      favorites: favorites,
+      seen: seen
+    };
+  }
+
+  function averageExamPercent() {
+    if (!state.exams.length) return null;
+    const sum = state.exams.reduce(function (total, exam) { return total + (exam.percent || 0); }, 0);
+    return Math.round(sum / state.exams.length);
+  }
+
+  function addActivity(entry) {
+    state.activity.unshift(Object.assign({ at: Date.now() }, entry));
+    state.activity = state.activity.slice(0, 30);
+  }
+
+  function reviewWeight(question) {
+    const p = peekProgress(question.id);
+    const strength = p ? p.strength || 0 : 0;
+    let weight = 1 + (5 - strength);
+    if (p && p.mistake) weight += 3;
+    if (p && p.favorite) weight += 1;
+    return weight;
+  }
+
+  function pickSmart(pool, count) {
+    const items = pool.slice();
+    const picked = [];
+    const target = Math.min(count, items.length);
+    while (picked.length < target && items.length) {
+      let total = 0;
+      items.forEach(function (q) { total += reviewWeight(q); });
+      let roll = Math.random() * total;
+      let index = 0;
+      for (; index < items.length; index += 1) {
+        roll -= reviewWeight(items[index]);
+        if (roll <= 0) break;
+      }
+      if (index >= items.length) index = items.length - 1;
+      picked.push(items.splice(index, 1)[0]);
+    }
+    return picked;
+  }
+
+  function applyResult(question, correct, source) {
+    if (!question) return;
+    const p = getProgress(question.id);
+    if (correct) {
+      p.correct = (p.correct || 0) + 1;
+      p.strength = Math.min(5, (p.strength || 0) + 1);
+      p.lastResult = "correct";
+      if (source === "mistakes") p.mistake = false;
+    } else {
+      p.wrong = (p.wrong || 0) + 1;
+      p.strength = Math.max(0, (p.strength || 0) - 1);
+      p.lastResult = "wrong";
+      p.mistake = true;
+    }
+    p.lastReviewed = Date.now();
+    p.lastSource = source;
+  }
+
+  function toggleFavorite(id) {
+    const p = getProgress(id);
+    p.favorite = !p.favorite;
+    save();
+    return p.favorite;
+  }
+
+  function flushStudyTime() {
+    const now = Date.now();
+    const delta = Math.min(now - clockStart, 10 * 60 * 1000);
+    if (delta > 1500) {
+      state.totals.seconds = (state.totals.seconds || 0) + Math.round(delta / 1000);
+      save();
+    }
+    clockStart = now;
+  }
+
+  function lastStudiedQuestion() {
+    let best = null;
+    BANK.forEach(function (q) {
+      const p = peekProgress(q.id);
+      if (p && p.lastReviewed && (!best || p.lastReviewed > best.at)) {
+        best = { question: q, at: p.lastReviewed };
+      }
+    });
+    return best;
+  }
+
+  /* =========================================================
+     4. Ерөнхий загвар ба навигац
+     ========================================================= */
+
+  function parseRoute() {
+    const raw = window.location.hash.replace(/^#\/?/, "");
+    const id = raw.split("/")[0] || "home";
+    return NAV.some(function (item) { return item.id === id; }) ? id : "home";
+  }
+
+  function renderNav() {
+    navEl.innerHTML = NAV.map(function (item) {
+      const active = route === item.id;
+      return '<a class="nav-item' + (active ? " is-active" : "") + '" href="' + item.hash + '"' +
+        (active ? ' aria-current="page"' : "") + ">" +
+        icon(item.id) +
+        "<span>" + item.label + "</span>" +
+      "</a>";
+    }).join("");
+  }
+
+  function pageHead(eyebrow, title, lead, actions) {
+    return '<header class="page-head">' +
+      "<div>" +
+        '<p class="eyebrow">' + escapeHtml(eyebrow) + "</p>" +
+        "<h1>" + escapeHtml(title) + "</h1>" +
+        (lead ? '<p class="lead">' + escapeHtml(lead) + "</p>" : "") +
+      "</div>" +
+      (actions ? '<div class="page-actions">' + actions + "</div>" : "") +
+    "</header>";
+  }
+
+  function chip(text, tone) {
+    return '<span class="chip' + (tone ? " chip-" + tone : "") + '">' + escapeHtml(text) + "</span>";
+  }
+
+  function emptyState(iconName, title, text, action) {
     return '<div class="empty">' +
-      '<div class="empty-icon" aria-hidden="true">' + escapeHtml(options.icon || "☸") + "</div>" +
-      "<h2>" + escapeHtml(options.title) + "</h2>" +
-      "<p>" + escapeHtml(options.text) + "</p>" +
-      (options.code
-        ? '<details class="empty-details"><summary>Материал хэрхэн нэмэх вэ?</summary>' +
-          "<pre><code>" + escapeHtml(options.code) + "</code></pre></details>"
-        : "") +
-      "</div>";
+      '<div class="empty-icon">' + icon(iconName) + "</div>" +
+      "<h2>" + escapeHtml(title) + "</h2>" +
+      "<p>" + escapeHtml(text) + "</p>" +
+      (action || "") +
+    "</div>";
   }
 
-  /* ---------------- Флаш карт ---------------- */
+  function render() {
+    flushStudyTime();
+    route = parseRoute();
+    renderNav();
+    closeMobileNav();
 
-  function renderCardsTab(course, panel) {
-    const cards = collectCards(course);
+    NAV.forEach(function (item) {
+      if (item.id === route) {
+        topbarTitle.textContent = item.label;
+        document.title = item.label + " — Лянхуа";
+      }
+    });
 
-    if (!cards.length) {
-      panel.innerHTML = emptyState({
-        icon: "❖",
-        title: "Флаш карт байхгүй",
-        text: "Энэ хичээлд флаш карт хараахан нэмэгдээгүй байна.",
-        code: 'flashcards: [\n  { front: "Асуулт", back: "Хариулт" }\n]'
-      });
-      return;
-    }
+    if (route === "home") renderHome();
+    else if (route === "study") renderStudy();
+    else if (route === "exam") renderExam();
+    else if (route === "cards") renderCards();
+    else if (route === "mistakes") renderMistakes();
+    else if (route === "bank") renderBank();
+    else if (route === "stats") renderStats();
+    else renderSettings();
+  }
 
-    ensureDeck(course, cards);
+  function closeMobileNav() {
+    if (!sidebarEl) return;
+    sidebarEl.classList.remove("is-open");
+    const button = document.querySelector('[data-action="menu-toggle"]');
+    if (button) button.setAttribute("aria-expanded", "false");
+  }
 
-    panel.innerHTML =
-      '<div class="deck">' +
-        '<div class="deck-top">' +
-          '<span class="chip" id="deck-topic"></span>' +
-          '<span class="deck-counter" id="deck-counter"></span>' +
+  function toggleMobileNav() {
+    if (!sidebarEl) return;
+    const open = sidebarEl.classList.toggle("is-open");
+    const button = document.querySelector('[data-action="menu-toggle"]');
+    if (button) button.setAttribute("aria-expanded", String(open));
+  }
+
+  /* =========================================================
+     5. Нүүр хуудас
+     ========================================================= */
+
+  function statCard(label, value, note) {
+    return '<div class="stat-card">' +
+      '<span class="stat-label">' + escapeHtml(label) + "</span>" +
+      '<strong class="stat-value">' + escapeHtml(String(value)) + "</strong>" +
+      '<span class="stat-note">' + escapeHtml(note) + "</span>" +
+    "</div>";
+  }
+
+  function activityIcon(type) {
+    if (type === "exam") return icon("exam");
+    if (type === "flash") return icon("cards");
+    if (type === "mistake") return icon("mistakes");
+    return icon("study");
+  }
+
+  function renderHome() {
+    const total = BANK.length;
+    const mastered = masteryCount();
+    const due = dueCount();
+    const percent = overallPercent();
+    const average = averageExamPercent();
+    const snapshot = statsSnapshot();
+    const recent = state.activity.slice(0, 6);
+    const last = lastStudiedQuestion();
+
+    mainEl.innerHTML =
+      pageHead("Хувийн бэлтгэл", "Нүүр хуудас", "Өнөөдрийн давтлагаа үргэлжлүүлээд, мэдлэгээ шалгаарай.",
+        '<a class="btn btn-primary" href="#/exam">' + icon("play") + " Шалгалт өгөх</a>") +
+
+      '<section class="stat-grid">' +
+        statCard("Нийт асуулт", total, "асуултын санд") +
+        statCard("Цээжилсэн", mastered, "4+ түвшинтэй") +
+        statCard("Давтах шаардлагатай", due, "сул эсвэл үзээгүй") +
+        statCard("Зөв хариултын хувь", snapshot.correct + snapshot.wrong ? snapshot.accuracy + "%" : "—", snapshot.correct + " зөв · " + snapshot.wrong + " буруу") +
+      "</section>" +
+
+      '<section class="dash-grid">' +
+        '<div class="card progress-card">' +
+          '<div class="ring" style="--p:' + percent + '">' +
+            '<div class="ring-inner"><strong>' + percent + '%</strong><span>бэлтгэл</span></div>' +
+          "</div>" +
+          '<div class="progress-copy">' +
+            '<p class="eyebrow">Ерөнхий ахиц</p>' +
+            "<h2>Бэлтгэлийн түвшин</h2>" +
+            "<p>" + mastered + " / " + total + " асуултыг цээжсэн. " + due + " асуулт давталт хүлээж байна.</p>" +
+            '<div class="progress-actions">' +
+              '<a class="btn btn-primary" href="#/study">' + icon("study") + " Үргэлжлүүлэх</a>" +
+              '<a class="btn btn-secondary" href="#/cards">' + icon("cards") + " Флаш карт</a>" +
+            "</div>" +
+            (last ? '<p class="fineprint">Сүүлд: ' + escapeHtml(last.question.prompt.slice(0, 70)) + (last.question.prompt.length > 70 ? "…" : "") + "</p>" : "") +
+          "</div>" +
         "</div>" +
-        '<button class="flashcard" id="deck-card" type="button" aria-pressed="false">' +
-          '<span class="flashcard-label" id="deck-label"></span>' +
-          '<span class="flashcard-text" id="deck-text"></span>' +
-          '<span class="flashcard-hint" id="deck-hint"></span>' +
-        "</button>" +
-        '<div class="deck-controls">' +
-          '<button class="btn" type="button" data-action="deck-prev">← Өмнөх</button>' +
-          '<button class="btn btn-ghost" type="button" data-action="deck-shuffle">Холих</button>' +
-          '<button class="btn btn-primary" type="button" data-action="deck-next">Дараах →</button>' +
+
+        '<div class="card">' +
+          '<div class="card-head"><h2>Шалгалтын дундаж</h2><a class="link" href="#/stats">Дэлгэрэнгүй →</a></div>' +
+          (average === null
+            ? '<p class="muted">Одоогоор шалгалт өгөөгүй байна.</p>'
+            : '<div class="average-score"><strong>' + average + '%</strong><span>' + state.exams.length + " шалгалтын дундаж</span></div>") +
+          '<div class="mini-stats">' +
+            "<div><strong>" + snapshot.favorites + "</strong><span>дуртай</span></div>" +
+            "<div><strong>" + mistakeQuestions().length + "</strong><span>алдааны санд</span></div>" +
+            "<div><strong>" + formatDuration(state.totals.seconds) + "</strong><span>суралцсан</span></div>" +
+          "</div>" +
         "</div>" +
-        '<p class="deck-note">Гар: <kbd>←</kbd> <kbd>→</kbd> шилжих, <kbd>Space</kbd> картыг эргүүлэх.</p>' +
-      "</div>";
+      "</section>" +
 
-    updateDeck();
+      '<section class="card">' +
+        '<div class="card-head"><h2>Сүүлийн үйл ажиллагаа</h2><a class="link" href="#/stats">Бүгд →</a></div>' +
+        (recent.length
+          ? '<ul class="activity-list">' + recent.map(function (item) {
+              return '<li class="activity-item">' +
+                '<span class="activity-icon">' + activityIcon(item.type) + "</span>" +
+                '<span class="activity-body"><strong>' + escapeHtml(item.title || "") + "</strong>" +
+                (item.detail ? "<span>" + escapeHtml(item.detail) + "</span>" : "") + "</span>" +
+                '<span class="activity-time">' + timeAgo(item.at) + "</span>" +
+              "</li>";
+            }).join("") + "</ul>"
+          : '<p class="muted">Суралцаж эхлэхэд үйл ажиллагаа энд харагдана.</p>') +
+      "</section>";
   }
 
-  function ensureDeck(course, cards) {
-    if (!deckState || deckState.courseId !== course.id || deckState.cards.length !== cards.length) {
-      deckState = {
-        courseId: course.id,
-        cards: cards,
-        order: cards.map(function (_, index) { return index; }),
-        index: 0,
-        flipped: false
-      };
-    } else {
-      deckState.cards = cards;
-    }
+  /* =========================================================
+     6. Суралцах
+     ========================================================= */
+
+  function startStudySession(pool) {
+    const source = pool && pool.length ? pool : BANK;
+    const size = pool ? source.length : Math.max(1, Number(state.settings.studySize) || 10);
+    const picked = pickSmart(source, Math.min(size, source.length));
+    studyState = {
+      items: picked.map(function (q) { return { qid: q.id, revealed: false, result: null }; }),
+      index: 0,
+      finished: false
+    };
   }
 
-  function updateDeck() {
-    if (!deckState) return;
-    const cardEl = document.getElementById("deck-card");
-    if (!cardEl) return;
-
-    const card = deckState.cards[deckState.order[deckState.index]];
-    if (!card) return;
-
-    document.getElementById("deck-topic").textContent = card.topic;
-    document.getElementById("deck-counter").textContent = (deckState.index + 1) + " / " + deckState.order.length;
-    document.getElementById("deck-label").textContent = deckState.flipped ? "Хариулт" : "Асуулт";
-    document.getElementById("deck-text").textContent = deckState.flipped ? card.back : card.front;
-    document.getElementById("deck-hint").textContent = deckState.flipped
-      ? "Дарж асуулт руу буцах"
-      : "Дарж хариултыг харах";
-    cardEl.classList.toggle("is-flipped", deckState.flipped);
-    cardEl.setAttribute("aria-pressed", String(deckState.flipped));
+  function renderStudy() {
+    if (!studyState || studyState.finished) startStudySession(null);
+    renderStudyView();
   }
 
-  function flipCard() {
-    if (!deckState) return;
-    deckState.flipped = !deckState.flipped;
-    if (deckState.flipped) {
-      const card = deckState.cards[deckState.order[deckState.index]];
-      markCardSeen(deckState.courseId, card.id);
-    }
-    updateDeck();
+  function studyAnswerBlock(q) {
+    return '<div class="answer-box">' +
+      '<p class="answer-label">Хариулт</p>' +
+      '<div class="answer-text">' + escapeHtml(q.answer).replace(/\n/g, "<br>") + "</div>" +
+      (q.explanation ? '<p class="answer-note">' + escapeHtml(q.explanation) + "</p>" : "") +
+    "</div>";
   }
 
-  function markCardSeen(courseId, cardId) {
-    const saved = getCourseProgress(courseId);
-    if (!saved.seenCards[cardId]) {
-      saved.seenCards[cardId] = true;
-      saveProgress();
-    }
-  }
+  function renderStudyView() {
+    if (!studyState) return;
 
-  function moveDeck(delta) {
-    if (!deckState || !deckState.order.length) return;
-    const total = deckState.order.length;
-    deckState.index = (deckState.index + delta + total) % total;
-    deckState.flipped = false;
-    updateDeck();
-  }
-
-  function shuffleDeck() {
-    if (!deckState) return;
-    const order = deckState.order;
-    for (let i = order.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(Math.random() * (i + 1));
-      const tmp = order[i];
-      order[i] = order[j];
-      order[j] = tmp;
-    }
-    deckState.index = 0;
-    deckState.flipped = false;
-    updateDeck();
-  }
-
-  /* ---------------- Тест ---------------- */
-
-  function renderQuizTab(course, panel) {
-    const questions = collectQuestions(course);
-
-    if (!questions.length) {
-      panel.innerHTML = emptyState({
-        icon: "✓",
-        title: "Тест байхгүй",
-        text: "Энэ хичээлд тестийн асуулт хараахан нэмэгдээгүй байна.",
-        code: 'quiz: [\n  {\n    question: "Асуулт?",\n    options: ["А", "Б", "В"],\n    answer: 1,\n    explanation: "Тайлбар."\n  }\n]'
-      });
-      return;
-    }
-
-    ensureQuiz(course, questions);
-    panel.innerHTML = '<div id="quiz-area"></div>';
-    renderQuizArea();
-  }
-
-  function ensureQuiz(course, questions) {
-    if (!quizState || quizState.courseId !== course.id || quizState.questions.length !== questions.length) {
-      quizState = {
-        courseId: course.id,
-        questions: questions,
-        index: 0,
-        answers: [],
-        done: false
-      };
-    } else {
-      quizState.questions = questions;
-    }
-  }
-
-  function renderQuizArea() {
-    const area = document.getElementById("quiz-area");
-    if (!area || !quizState) return;
-
-    const total = quizState.questions.length;
-
-    if (quizState.done) {
-      const correct = quizState.answers.filter(function (answer, index) {
-        return answer === quizState.questions[index].answer;
-      }).length;
-      const percent = total ? Math.round((correct / total) * 100) : 0;
-      const message = percent >= 80
-        ? "Маш сайн! Материалаа сайн эзэмшсэн байна."
-        : percent >= 50
-          ? "Дунд зэрэг. Тэмдэглэлээ дахин унших нь зүйтэй."
-          : "Дахин давтвал илүү үр дүнтэй байх болно.";
-      const best = getCourseProgress(quizState.courseId).quizBest;
-
-      area.innerHTML =
-        '<div class="quiz-result">' +
-          '<p class="eyebrow">Тестийн дүн</p>' +
-          "<h2>" + correct + " / " + total + "</h2>" +
-          '<p class="quiz-result-pct">' + percent + "%</p>" +
-          '<p class="quiz-result-text">' + message + "</p>" +
-          (best ? '<p class="quiz-best">Дээд дүн: ' + best.correct + "/" + best.total + "</p>" : "") +
-          '<button class="btn btn-primary" type="button" data-action="quiz-restart">Дахин эхлэх</button>' +
+    if (studyState.finished) {
+      const known = studyState.items.filter(function (i) { return i.result === "correct"; }).length;
+      const again = studyState.items.filter(function (i) { return i.result === "wrong"; }).length;
+      mainEl.innerHTML = pageHead("Суралцах", "Сесс дууслаа", "Мэдсэн эсэхээ тэмдэглэснээр ухаалаг давталтын дараалал шинэчлэгддэг.") +
+        '<div class="card session-result">' +
+          '<div class="result-big"><strong>' + known + " / " + studyState.items.length + "</strong><span>мэдсэн</span></div>" +
+          '<div class="mini-stats">' +
+            "<div><strong>" + known + "</strong><span>мэдсэн</span></div>" +
+            "<div><strong>" + again + "</strong><span>дахин</span></div>" +
+            "<div><strong>" + (studyState.items.length - known - again) + "</strong><span>тэмдэглээгүй</span></div>" +
+          "</div>" +
+          '<div class="progress-actions">' +
+            '<button class="btn btn-primary" type="button" data-action="study-new">Шинэ сесс</button>' +
+            '<a class="btn btn-secondary" href="#/mistakes">Алдааны сан</a>' +
+          "</div>" +
         "</div>";
       return;
     }
 
-    const question = quizState.questions[quizState.index];
-    const selected = quizState.answers[quizState.index];
-    const answered = selected !== undefined;
-    const progressPercent = total ? Math.round((quizState.index / total) * 100) : 0;
-    const isLast = quizState.index === total - 1;
+    const item = studyState.items[studyState.index];
+    const q = findQuestion(item.qid);
+    if (!q) return;
+    const p = peekProgress(q.id);
+    const favorite = !!(p && p.favorite);
+    const marked = item.result;
+    const percent = Math.round((studyState.index / studyState.items.length) * 100);
 
-    const options = question.options.map(function (option, index) {
-      let className = "option";
-      if (answered) {
-        if (index === question.answer) className += " is-correct";
-        else if (index === selected) className += " is-wrong";
-        else className += " is-dimmed";
-      }
-      return '<button class="' + className + '" type="button" data-action="quiz-answer" data-index="' + index + '"' +
-        (answered ? " disabled" : "") + ">" +
-        '<span class="option-letter">' + (OPTION_LETTERS[index] || String(index + 1)) + "</span>" +
-        '<span class="option-text">' + escapeHtml(option) + "</span>" +
-      "</button>";
-    }).join("");
+    mainEl.innerHTML =
+      pageHead("Суралцах", "Асуулт давтах", "Эхлээд хариултаа бодоод, дараа нь хариултыг нээж өөрийгөө үнэлээрэй.",
+        '<button class="btn btn-ghost" type="button" data-action="study-shuffle">' + icon("shuffle") + " Холих</button>" +
+        '<button class="btn btn-ghost" type="button" data-action="study-new">Шинэ сесс</button>') +
 
-    area.innerHTML =
-      '<div class="quiz">' +
-        '<div class="quiz-top">' +
-          '<span class="chip">' + escapeHtml(question.topic) + "</span>" +
-          '<span class="quiz-counter">Асуулт ' + (quizState.index + 1) + " / " + total + "</span>" +
+      '<div class="session-meta"><span>Асуулт ' + (studyState.index + 1) + " / " + studyState.items.length + "</span><span>" + percent + "%</span></div>" +
+      '<div class="bar"><span style="width:' + percent + '%"></span></div>' +
+
+      '<article class="card q-card">' +
+        '<div class="q-meta">' +
+          "<span>№" + q.number + "</span>" +
+          chip(q.course) +
+          chip(q.topic, "soft") +
+          (marked ? '<span class="badge ' + (marked === "correct" ? "badge-ok" : "badge-bad") + '">' + (marked === "correct" ? "Мэдсэн" : "Дахин") + "</span>" : "") +
         "</div>" +
-        '<div class="progress" aria-hidden="true"><span style="width:' + progressPercent + '%"></span></div>' +
-        '<h2 class="quiz-question">' + escapeHtml(question.question) + "</h2>" +
-        '<div class="quiz-options">' + options + "</div>" +
-        (answered
-          ? '<div class="quiz-feedback ' + (selected === question.answer ? "is-ok" : "is-bad") + '">' +
-              "<strong>" + (selected === question.answer ? "Зөв хариулт!" : "Буруу хариулт.") + "</strong>" +
-              (selected !== question.answer
-                ? "<span>Зөв нь: " + escapeHtml(question.options[question.answer]) + "</span>"
-                : "") +
-              (question.explanation ? "<p>" + escapeHtml(question.explanation) + "</p>" : "") +
-            "</div>" +
-            '<button class="btn btn-primary" type="button" data-action="quiz-next">' +
-              (isLast ? "Дүн харах" : "Дараах асуулт →") +
-            "</button>"
-          : "") +
+        '<h2 class="q-prompt">' + escapeHtml(q.prompt) + "</h2>" +
+        (q.type === "choice" && item.revealed ? staticOptions(q, null) : "") +
+        (item.revealed ? studyAnswerBlock(q) : '<p class="hint">Хариултаа бодсоны дараа «Хариулт харах» дарна уу.</p>') +
+        '<div class="q-toolbar">' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="favorite" data-qid="' + escapeHtml(q.id) + '" aria-pressed="' + favorite + '">' +
+            '<span class="' + (favorite ? "is-fav" : "") + '">' + icon("star") + "</span> " + (favorite ? "Дуртай" : "Дуртайд") +
+          "</button>" +
+          '<span class="spacer"></span>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="study-prev" ' + (studyState.index === 0 ? "disabled" : "") + ">" + icon("left") + " Өмнөх</button>" +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="study-next" ' + (studyState.index >= studyState.items.length - 1 ? "disabled" : "") + ">Дараах " + icon("right") + "</button>" +
+        "</div>" +
+        '<div class="q-actions">' +
+          (marked
+            ? '<button class="btn btn-primary" type="button" data-action="study-next">Дараах асуулт ' + icon("right") + "</button>"
+            : item.revealed
+              ? '<button class="btn btn-secondary" type="button" data-action="study-again">↻ Дахин</button>' +
+                '<button class="btn btn-primary" type="button" data-action="study-known">✓ Мэдсэн</button>'
+              : '<button class="btn btn-primary btn-lg" type="button" data-action="study-reveal">Хариулт харах</button>') +
+        "</div>" +
+      "</article>";
+  }
+
+  function staticOptions(q, selected) {
+    return '<div class="option-list static">' + q.options.map(function (option, index) {
+      let className = "option";
+      if (index === q.correctIndex) className += " is-correct";
+      else if (index === selected) className += " is-wrong";
+      else className += " is-dimmed";
+      return '<div class="' + className + '">' +
+        '<span class="option-letter">' + String.fromCharCode(0x410 + index) + "</span>" +
+        '<span class="option-text">' + escapeHtml(option) + "</span>" +
       "</div>";
+    }).join("") + "</div>";
   }
 
-  function answerQuestion(index) {
-    if (!quizState || quizState.done) return;
-    if (quizState.answers[quizState.index] !== undefined) return;
-    if (!Number.isInteger(index)) return;
-    quizState.answers[quizState.index] = index;
-    renderQuizArea();
+  function markStudy(correct) {
+    if (!studyState || studyState.finished) return;
+    const item = studyState.items[studyState.index];
+    if (item.result) return;
+    const q = findQuestion(item.qid);
+    if (!q) return;
+    item.result = correct ? "correct" : "wrong";
+    item.revealed = true;
+    applyResult(q, correct, "study");
+    addActivity({
+      type: correct ? "study" : "mistake",
+      title: correct ? "Мэдсэн" : "Дахин давтах",
+      detail: q.course + " · " + q.prompt.slice(0, 50)
+    });
+    flushStudyTime();
+    save();
+    if (studyState.index < studyState.items.length - 1) {
+      studyState.index += 1;
+      renderStudyView();
+    } else {
+      studyState.finished = true;
+      renderStudyView();
+    }
   }
 
-  function nextQuestion() {
-    if (!quizState) return;
+  function moveStudy(delta) {
+    if (!studyState) return;
+    studyState.index = clamp(studyState.index + delta, 0, studyState.items.length - 1);
+    renderStudyView();
+  }
 
-    if (quizState.index < quizState.questions.length - 1) {
-      quizState.index += 1;
-      renderQuizArea();
+  function shuffleStudyRemaining() {
+    if (!studyState) return;
+    const rest = studyState.items.slice(studyState.index);
+    shuffle(rest);
+    studyState.items = studyState.items.slice(0, studyState.index).concat(rest);
+    renderStudyView();
+  }
+
+  /* =========================================================
+     7. Флаш карт
+     ========================================================= */
+
+  function startFlashSession() {
+    const size = Math.min(Math.max(1, Number(state.settings.studySize) || 10), BANK.length);
+    const picked = pickSmart(BANK, size);
+    flashState = {
+      items: picked.map(function (q) { return { qid: q.id, flipped: false, result: null }; }),
+      index: 0,
+      finished: false
+    };
+  }
+
+  function renderCards() {
+    if (!flashState || flashState.finished) startFlashSession();
+    renderFlashView();
+  }
+
+  function renderFlashView() {
+    if (!flashState) return;
+
+    if (flashState.finished) {
+      const known = flashState.items.filter(function (i) { return i.result === "correct"; }).length;
+      const again = flashState.items.filter(function (i) { return i.result === "wrong"; }).length;
+      mainEl.innerHTML = pageHead("Флаш карт", "Эргэлт дууслаа", "Мэдсэн эсэхээ тэмдэглэснээр дараагийн давтлагад тохирно.") +
+        '<div class="card session-result">' +
+          '<div class="result-big"><strong>' + known + " / " + flashState.items.length + "</strong><span>мэдсэн</span></div>" +
+          '<div class="mini-stats">' +
+            "<div><strong>" + known + "</strong><span>мэдсэн</span></div>" +
+            "<div><strong>" + again + "</strong><span>дахин</span></div>" +
+            "<div><strong>" + (flashState.items.length - known - again) + "</strong><span>тэмдэглээгүй</span></div>" +
+          "</div>" +
+          '<div class="progress-actions"><button class="btn btn-primary" type="button" data-action="flash-new">Шинэ эргэлт</button><a class="btn btn-secondary" href="#/mistakes">Алдааны сан</a></div>' +
+        "</div>";
       return;
     }
 
-    quizState.done = true;
-    const correct = quizState.answers.filter(function (answer, index) {
-      return answer === quizState.questions[index].answer;
-    }).length;
-    saveQuizBest(quizState.courseId, correct, quizState.questions.length);
-    renderQuizArea();
+    const item = flashState.items[flashState.index];
+    const q = findQuestion(item.qid);
+    if (!q) return;
+    const p = peekProgress(q.id);
+    const favorite = !!(p && p.favorite);
+    const text = item.flipped ? q.answer : q.prompt;
+    const long = text.length > 120;
+
+    mainEl.innerHTML =
+      pageHead("Флаш карт", "Идэвхтэй цээжлэлт", "Картыг дарж эргүүлээд, мэдсэн эсэхээ тэмдэглээрэй.",
+        '<button class="btn btn-ghost" type="button" data-action="flash-new">' + icon("shuffle") + " Шинэ эргэлт</button>") +
+
+      '<div class="session-meta"><span>Карт ' + (flashState.index + 1) + " / " + flashState.items.length + "</span><span>" + chip(q.course) + "</span></div>" +
+
+      '<button class="flashcard-big' + (item.flipped ? " is-flipped" : "") + '" type="button" data-action="flash-flip" aria-pressed="' + item.flipped + '">' +
+        '<span class="flash-side">' + (item.flipped ? "Хариулт" : "Асуулт") + "</span>" +
+        '<span class="flash-text' + (long ? " is-long" : "") + '">' + escapeHtml(text) + "</span>" +
+        '<span class="flash-hint">' + (item.flipped ? "Дарж асуулт руу буцах" : "Дарж хариултыг харах") + "</span>" +
+      "</button>" +
+
+      '<div class="q-toolbar center">' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-action="favorite" data-qid="' + escapeHtml(q.id) + '" aria-pressed="' + favorite + '">' +
+          '<span class="' + (favorite ? "is-fav" : "") + '">' + icon("star") + "</span> " + (favorite ? "Дуртай" : "Дуртайд") +
+        "</button>" +
+        '<button class="btn btn-ghost btn-sm" type="button" data-action="flash-prev" ' + (flashState.index === 0 ? "disabled" : "") + ">" + icon("left") + " Өмнөх</button>" +
+        '<button class="btn btn-ghost btn-sm" type="button" data-action="flash-next" ' + (flashState.index >= flashState.items.length - 1 ? "disabled" : "") + ">Дараах " + icon("right") + "</button>" +
+      "</div>" +
+
+      (item.flipped
+        ? '<div class="q-actions">' +
+            '<button class="btn btn-secondary" type="button" data-action="flash-again">↻ Дахин</button>' +
+            '<button class="btn btn-primary" type="button" data-action="flash-known">✓ Мэдсэн</button>' +
+          "</div>"
+        : "");
   }
 
-  function saveQuizBest(courseId, correct, total) {
-    if (!total) return;
-    const saved = getCourseProgress(courseId);
-    const percent = correct / total;
-    const bestPercent = saved.quizBest && saved.quizBest.total
-      ? saved.quizBest.correct / saved.quizBest.total
-      : -1;
-    if (percent >= bestPercent) {
-      saved.quizBest = { correct: correct, total: total };
-      saveProgress();
+  function markFlash(correct) {
+    if (!flashState || flashState.finished) return;
+    const item = flashState.items[flashState.index];
+    if (item.result) return;
+    const q = findQuestion(item.qid);
+    if (!q) return;
+    item.result = correct ? "correct" : "wrong";
+    applyResult(q, correct, "flash");
+    addActivity({
+      type: correct ? "flash" : "mistake",
+      title: correct ? "Флаш карт мэдсэн" : "Флаш карт дахин",
+      detail: q.course + " · " + q.prompt.slice(0, 50)
+    });
+    flushStudyTime();
+    save();
+    if (flashState.index < flashState.items.length - 1) {
+      flashState.index += 1;
+      renderFlashView();
+    } else {
+      flashState.finished = true;
+      renderFlashView();
     }
   }
 
-  function restartQuiz() {
-    if (!quizState) return;
-    quizState.index = 0;
-    quizState.answers = [];
-    quizState.done = false;
-    renderQuizArea();
+  function moveFlash(delta) {
+    if (!flashState) return;
+    flashState.index = clamp(flashState.index + delta, 0, flashState.items.length - 1);
+    renderFlashView();
   }
 
-  /* ---------------- Бусад үйлдэл ---------------- */
+  /* =========================================================
+     8. Шалгалт
+     ========================================================= */
 
-  function resetProgress() {
-    if (!window.confirm("Хадгалсан явцыг бүрэн цэвэрлэх үү?")) return;
-    progress = {};
+  function examPool(scope, type) {
+    return BANK.filter(function (q) {
+      if (scope !== "all" && q.courseId !== scope) return false;
+      if (type === "choice" && q.type !== "choice") return false;
+      if (type === "short" && q.type !== "short") return false;
+      return true;
+    });
+  }
+
+  function renderExam() {
+    if (examState && examState.finished) { renderExamResult(); return; }
+    if (examState) { renderExamRun(); return; }
+    renderExamSetup();
+  }
+
+  function renderExamSetup() {
+    const settings = state.settings;
+    const courseOptions = [{ id: "all", title: "Бүх хичээл" }].concat(COURSES.map(function (c) { return { id: c.id, title: c.title }; }));
+    const countValues = [5, 10, 20, 30];
+    const currentCount = settings.examCount === "all" ? "all" : Number(settings.examCount);
+    if (currentCount !== "all" && currentCount > 0 && !countValues.includes(currentCount)) countValues.push(currentCount);
+    countValues.sort(function (a, b) { return a - b; });
+    const minuteValues = [0, 10, 20, 30, 45, 60];
+    const currentMinutes = Number(settings.examMinutes);
+    if (!minuteValues.includes(currentMinutes)) minuteValues.push(currentMinutes);
+    minuteValues.sort(function (a, b) { return a - b; });
+
+    mainEl.innerHTML =
+      pageHead("Шалгалт", "Шалгалт өгөх", "Бодит шалгалтын орчныг дуурайлган, цагтайгаар өөрийгөө сорьё.") +
+      '<div class="exam-layout">' +
+        '<section class="card exam-setup">' +
+          "<h2>Тохиргоо</h2>" +
+          '<div class="form-grid">' +
+            '<label class="field"><span>Хичээл</span><select id="examScope">' +
+              courseOptions.map(function (c) { return '<option value="' + escapeHtml(c.id) + '">' + escapeHtml(c.title) + "</option>"; }).join("") +
+            "</select></label>" +
+            '<label class="field"><span>Асуултын тоо</span><select id="examCount">' +
+              countValues.map(function (n) { return '<option value="' + n + '"' + (currentCount === n ? " selected" : "") + ">" + n + " асуулт</option>"; }).join("") +
+              '<option value="all"' + (currentCount === "all" ? " selected" : "") + ">Бүгд</option>" +
+            "</select></label>" +
+            '<label class="field"><span>Хугацаа</span><select id="examMinutes">' +
+              minuteValues.map(function (n) { return '<option value="' + n + '"' + (currentMinutes === n ? " selected" : "") + ">" + (n === 0 ? "Хугацаагүй" : n + " минут") + "</option>"; }).join("") +
+            "</select></label>" +
+            '<label class="field"><span>Асуултын төрөл</span><select id="examType">' +
+              '<option value="all">Бүгд</option><option value="choice">Сонголттой</option><option value="short">Богино хариулт</option>' +
+            "</select></label>" +
+          "</div>" +
+          '<p class="hint">' + BANK.length + " асуултаас санамсаргүй сонгоно. Богино хариултыг шалгалтын дараа өөрөө үнэлэх боломжтой.</p>" +
+          '<button class="btn btn-primary btn-lg" type="button" data-action="exam-start">' + icon("play") + " Шалгалт эхлэх</button>" +
+        "</section>" +
+        '<aside class="card">' +
+          '<div class="card-head"><h2>Бэлэн байдал</h2></div>' +
+          '<div class="mini-stats vertical">' +
+            "<div><strong>" + masteryCount() + " / " + BANK.length + "</strong><span>цээжилсэн</span></div>" +
+            "<div><strong>" + dueCount() + "</strong><span>давтах шаардлагатай</span></div>" +
+            "<div><strong>" + (averageExamPercent() === null ? "—" : averageExamPercent() + "%") + "</strong><span>шалгалтын дундаж</span></div>" +
+          "</div>" +
+        "</aside>" +
+      "</div>";
+  }
+
+  function startExam() {
+    const scopeEl = document.getElementById("examScope");
+    const countEl = document.getElementById("examCount");
+    const minutesEl = document.getElementById("examMinutes");
+    const typeEl = document.getElementById("examType");
+    const scope = scopeEl ? scopeEl.value : "all";
+    const countValue = countEl ? countEl.value : "10";
+    const minutes = minutesEl ? Number(minutesEl.value) : 20;
+    const type = typeEl ? typeEl.value : "all";
+
+    const pool = examPool(scope, type);
+    if (!pool.length) {
+      toast("Энэ тохиргоонд асуулт байхгүй");
+      return;
+    }
+    const count = countValue === "all" ? pool.length : Math.min(Number(countValue) || 10, pool.length);
+    const questions = shuffle(pool.slice()).slice(0, count);
+
+    state.settings.examCount = countValue === "all" ? "all" : Number(countValue);
+    state.settings.examMinutes = minutes;
+    save();
+
+    examState = {
+      questions: questions,
+      answers: {},
+      index: 0,
+      startedAt: Date.now(),
+      endsAt: minutes > 0 ? Date.now() + minutes * 60000 : null,
+      minutes: minutes,
+      scopeLabel: scope === "all" ? "Бүх хичээл" : (COURSE_TITLES.get(scope) || "Хичээл"),
+      finished: false,
+      results: null,
+      historyId: null,
+      seconds: 0
+    };
+
+    startExamTimer();
+    renderExamRun();
+  }
+
+  function startExamTimer() {
+    stopExamTimer();
+    updateTimerDisplay();
+    if (!examState || !examState.endsAt) return;
+    examTimer = window.setInterval(function () {
+      if (!examState || examState.finished) { stopExamTimer(); return; }
+      const left = examState.endsAt - Date.now();
+      if (left <= 0) {
+        stopExamTimer();
+        updateTimerDisplay();
+        finishExam(true);
+        return;
+      }
+      updateTimerDisplay();
+    }, 1000);
+  }
+
+  function stopExamTimer() {
+    if (examTimer) {
+      window.clearInterval(examTimer);
+      examTimer = null;
+    }
+  }
+
+  function updateTimerDisplay() {
+    const el = document.getElementById("examTimer");
+    if (!el || !examState) return;
+    el.textContent = examState.endsAt ? formatClock(examState.endsAt - Date.now()) : "∞";
+    el.classList.toggle("is-low", !!(examState.endsAt && examState.endsAt - Date.now() < 60000));
+  }
+
+  function examHasAnswer(q) {
+    if (!examState) return false;
+    const answer = examState.answers[q.id];
+    if (q.type === "choice") return Number.isInteger(answer);
+    return typeof answer === "string" && answer.trim().length > 0;
+  }
+
+  function renderExamRun() {
+    if (!examState || examState.finished) return;
+    const total = examState.questions.length;
+    const q = examState.questions[examState.index];
+    const answered = examState.questions.filter(examHasAnswer).length;
+    const progress = Math.round(((examState.index + 1) / total) * 100);
+    const userAnswer = examState.answers[q.id];
+
+    mainEl.innerHTML =
+      '<div class="exam-top card">' +
+        '<div class="exam-timer"><span class="muted">Үлдсэн хугацаа</span><strong id="examTimer">' + (examState.endsAt ? formatClock(examState.endsAt - Date.now()) : "∞") + "</strong></div>" +
+        '<div class="exam-progress"><span class="muted">Хариулсан</span><strong id="examAnswered">' + answered + " / " + total + "</strong></div>" +
+        '<button class="btn btn-danger" type="button" data-action="exam-finish">Дуусгах</button>' +
+      "</div>" +
+
+      '<div class="session-meta"><span>Асуулт ' + (examState.index + 1) + " / " + total + "</span><span>" + escapeHtml(examState.scopeLabel) + "</span></div>" +
+      '<div class="bar"><span style="width:' + progress + '%"></span></div>' +
+
+      '<article class="card q-card">' +
+        '<div class="q-meta">' +
+          "<span>№" + q.number + "</span>" +
+          chip(q.course) +
+          chip(q.topic, "soft") +
+          '<span class="badge">' + (q.type === "choice" ? "Сонголттой" : "Богино хариулт") + "</span>" +
+        "</div>" +
+        '<h2 class="q-prompt">' + escapeHtml(q.prompt) + "</h2>" +
+        (q.type === "choice"
+          ? '<div class="option-list">' + q.options.map(function (option, index) {
+              let className = "option";
+              if (Number.isInteger(userAnswer)) {
+                if (index === userAnswer) className += " is-selected";
+              }
+              return '<button class="' + className + '" type="button" data-action="exam-answer" data-index="' + index + '">' +
+                '<span class="option-letter">' + String.fromCharCode(0x410 + index) + "</span>" +
+                '<span class="option-text">' + escapeHtml(option) + "</span>" +
+              "</button>";
+            }).join("") + "</div>"
+          : '<label class="field"><span>Таны хариулт</span><textarea id="examAnswerInput" class="textarea" rows="5" placeholder="Хариултаа энд бичнэ үү…">' + escapeHtml(typeof userAnswer === "string" ? userAnswer : "") + "</textarea></label>") +
+        '<div class="exam-controls">' +
+          '<button class="btn btn-ghost" type="button" data-action="exam-prev" ' + (examState.index === 0 ? "disabled" : "") + ">" + icon("left") + " Өмнөх</button>" +
+          '<button class="btn btn-ghost" type="button" data-action="exam-skip">Алгасах</button>' +
+          '<button class="btn btn-secondary" type="button" data-action="exam-next" ' + (examState.index >= total - 1 ? "disabled" : "") + ">Дараах " + icon("right") + "</button>" +
+        "</div>" +
+      "</article>" +
+
+      '<div class="card exam-grid-card">' +
+        '<div class="card-head"><h2>Асуултууд</h2><span class="muted">' + answered + " / " + total + " хариулсан</span></div>" +
+        '<div class="exam-grid">' + examState.questions.map(function (item, index) {
+          const cls = (examHasAnswer(item) ? " is-answered" : "") + (index === examState.index ? " is-current" : "");
+          return '<button class="exam-cell' + cls + '" type="button" data-action="exam-jump" data-index="' + index + '">' + (index + 1) + "</button>";
+        }).join("") + "</div>" +
+      "</div>";
+  }
+
+  function refreshExamProgress() {
+    if (!examState || examState.finished) return;
+    const total = examState.questions.length;
+    const answered = examState.questions.filter(examHasAnswer).length;
+    const counter = document.getElementById("examAnswered");
+    if (counter) counter.textContent = answered + " / " + total;
+    const q = examState.questions[examState.index];
+    const cell = document.querySelector('.exam-cell[data-index="' + examState.index + '"]');
+    if (cell) cell.classList.toggle("is-answered", examHasAnswer(q));
+    const gridCount = document.querySelector(".exam-grid-card .muted");
+    if (gridCount) gridCount.textContent = answered + " / " + total + " хариулсан";
+  }
+
+  function examCounts() {
+    const results = (examState && examState.results) || [];
+    return {
+      total: results.length,
+      correct: results.filter(function (r) { return r.correct === true; }).length,
+      wrong: results.filter(function (r) { return r.correct === false; }).length,
+      pending: results.filter(function (r) { return r.correct === null; }).length
+    };
+  }
+
+  function finishExam(auto) {
+    if (!examState || examState.finished) return;
+    const unanswered = examState.questions.filter(function (q) { return !examHasAnswer(q); }).length;
+    if (!auto && unanswered > 0 && !window.confirm(unanswered + " асуулт хариулаагүй байна. Шалгалтыг дуусгах уу?")) {
+      return;
+    }
+    stopExamTimer();
+    examState.seconds = Math.round((Date.now() - examState.startedAt) / 1000);
+    examState.results = examState.questions.map(function (q) {
+      const userAnswer = examState.answers[q.id];
+      let correct;
+      if (q.type === "choice") {
+        correct = userAnswer === q.correctIndex;
+      } else if (userAnswer == null || !String(userAnswer).trim()) {
+        correct = false;
+      } else {
+        correct = autoGradeShort(String(userAnswer), q.answer);
+      }
+      return {
+        qid: q.id,
+        userAnswer: userAnswer == null ? "" : userAnswer,
+        correct: correct
+      };
+    });
+    examState.finished = true;
+
+    examState.results.forEach(function (result) {
+      if (result.correct === true || result.correct === false) {
+        applyResult(findQuestion(result.qid), result.correct, "exam");
+      }
+    });
+
+    state.totals.seconds = (state.totals.seconds || 0) + examState.seconds;
+    const counts = examCounts();
+    const entry = {
+      id: "exam-" + Date.now(),
+      at: Date.now(),
+      total: counts.total,
+      correct: counts.correct,
+      wrong: counts.wrong,
+      pending: counts.pending,
+      percent: counts.total ? Math.round((counts.correct / counts.total) * 100) : 0,
+      seconds: examState.seconds,
+      scope: examState.scopeLabel
+    };
+    state.exams.unshift(entry);
+    state.exams = state.exams.slice(0, 50);
+    examState.historyId = entry.id;
+
+    addActivity({
+      type: "exam",
+      title: "Шалгалт өгсөн",
+      detail: entry.percent + "% · " + entry.correct + "/" + entry.total
+    });
+    save();
+    if (route === "exam") renderExamResult();
+  }
+
+  function syncExamHistory() {
+    if (!examState || !examState.historyId) return;
+    const entry = state.exams.find(function (item) { return item.id === examState.historyId; });
+    if (!entry) return;
+    const counts = examCounts();
+    entry.correct = counts.correct;
+    entry.wrong = counts.wrong;
+    entry.pending = counts.pending;
+    entry.percent = counts.total ? Math.round((counts.correct / counts.total) * 100) : 0;
+    save();
+  }
+
+  function gradePending(qid, correct) {
+    if (!examState || !examState.results) return;
+    const result = examState.results.find(function (item) { return item.qid === qid; });
+    if (!result || result.correct !== null) return;
+    result.correct = correct;
+    applyResult(findQuestion(qid), correct, "exam");
+    syncExamHistory();
+    renderExamResult();
+  }
+
+  function answerLabel(q, value) {
+    if (q.type === "choice") {
+      return Number.isInteger(value) && q.options[value] != null ? q.options[value] : "Хариулаагүй";
+    }
+    return value && String(value).trim() ? String(value) : "Хариулаагүй";
+  }
+
+  function renderExamResult() {
+    if (!examState || !examState.results) return;
+    const counts = examCounts();
+    const percent = counts.total ? Math.round((counts.correct / counts.total) * 100) : 0;
+    const totalQuestions = examState.questions.length;
+
+    mainEl.innerHTML =
+      pageHead("Шалгалтын дүн", "Шалгалт дууслаа", "Хариултаа хянаж, богино хариултыг өөрөө үнэлээрэй.",
+        '<button class="btn btn-primary" type="button" data-action="exam-new">Шинэ шалгалт</button>') +
+
+      '<section class="card result-hero">' +
+        '<div class="result-score"><strong>' + percent + "%</strong><span>" + counts.correct + " / " + totalQuestions + " зөв</span></div>" +
+        '<div class="result-metrics">' +
+          '<div><strong>' + counts.correct + "</strong><span>зөв</span></div>" +
+          '<div><strong>' + counts.wrong + "</strong><span>буруу</span></div>" +
+          '<div><strong>' + counts.pending + "</strong><span>хянах</span></div>" +
+          '<div><strong>' + formatDuration(examState.seconds) + "</strong><span>хугацаа</span></div>" +
+        "</div>" +
+        (counts.pending
+          ? '<p class="notice">' + counts.pending + " богино хариултыг доор «Зөв / Буруу» товчоор үнэлнэ үү. Оноо шууд шинэчлэгдэнэ.</p>"
+          : "") +
+      "</section>" +
+
+      '<section class="result-list">' +
+        examState.results.map(function (result, index) {
+          const q = findQuestion(result.qid);
+          if (!q) return "";
+          const status = result.correct === true ? "ok" : result.correct === false ? "bad" : "pending";
+          const badge = status === "ok" ? "Зөв" : status === "bad" ? "Буруу" : "Хянах";
+          return '<details class="card result-item" ' + (status === "pending" ? "open" : "") + ">" +
+            "<summary>" +
+              '<span class="result-num">' + (index + 1) + "</span>" +
+              '<span class="result-prompt">' + escapeHtml(q.prompt) + "</span>" +
+              '<span class="badge badge-' + status + '">' + badge + "</span>" +
+            "</summary>" +
+            '<div class="result-body">' +
+              '<p class="muted">№' + q.number + " · " + escapeHtml(q.course) + " · " + escapeHtml(q.topic) + "</p>" +
+              "<p><strong>Таны хариулт:</strong> " + escapeHtml(answerLabel(q, result.userAnswer)) + "</p>" +
+              "<p><strong>Зөв хариулт:</strong> " + escapeHtml(q.answer) + "</p>" +
+              (q.explanation ? '<p class="answer-note">' + escapeHtml(q.explanation) + "</p>" : "") +
+              (status === "pending"
+                ? '<div class="q-actions">' +
+                    '<button class="btn btn-secondary" type="button" data-action="exam-grade" data-qid="' + escapeHtml(q.id) + '" data-grade="wrong">Буруу байсан</button>' +
+                    '<button class="btn btn-primary" type="button" data-action="exam-grade" data-qid="' + escapeHtml(q.id) + '" data-grade="correct">Зөв байсан</button>' +
+                  "</div>"
+                : "") +
+            "</div>" +
+          "</details>";
+        }).join("") +
+      "</section>" +
+
+      '<div class="progress-actions">' +
+        '<button class="btn btn-primary" type="button" data-action="exam-new">Шинэ шалгалт</button>' +
+        '<a class="btn btn-secondary" href="#/mistakes">Алдааны сан</a>' +
+      "</div>";
+  }
+
+  /* =========================================================
+     9. Алдааны сан
+     ========================================================= */
+
+  function renderMistakes() {
+    const items = mistakeQuestions();
+    mainEl.innerHTML =
+      pageHead("Алдааны сан", "Давтах асуултууд", "Буруу хариулсан эсвэл «Дахин» гэж тэмдэглэсэн асуултууд энд автоматаар хадгалагдана.",
+        items.length ? '<button class="btn btn-primary" type="button" data-action="mistakes-review">Бүгдийг давтах</button>' : "") +
+      (items.length
+        ? '<div class="mistake-list">' + items.map(function (q) {
+            const p = peekProgress(q.id);
+            return '<details class="card mistake-item">' +
+              "<summary>" +
+                '<span class="result-num">№' + q.number + "</span>" +
+                '<span class="result-prompt">' + escapeHtml(q.prompt) + "</span>" +
+                '<span class="badge badge-bad">' + (p && p.wrong ? p.wrong + " алдаа" : "Дахин") + "</span>" +
+              "</summary>" +
+              '<div class="result-body">' +
+                '<p class="muted">' + escapeHtml(q.course) + " · " + escapeHtml(q.topic) + "</p>" +
+                '<div class="answer-box"><p class="answer-label">Хариулт</p><div class="answer-text">' + escapeHtml(q.answer).replace(/\n/g, "<br>") + "</div></div>" +
+                '<div class="q-actions">' +
+                  '<button class="btn btn-secondary" type="button" data-action="mistake-clear" data-qid="' + escapeHtml(q.id) + '">Мэдсэн гэж тэмдэглэх</button>' +
+                  '<button class="btn btn-ghost" type="button" data-action="mistake-single" data-qid="' + escapeHtml(q.id) + '">Энэ асуултыг давтах</button>' +
+                "</div>" +
+              "</div>" +
+            "</details>";
+          }).join("") + "</div>"
+        : emptyState("check", "Алдааны сан хоосон", "Шалгалт өгөх эсвэл суралцах үед алдсан асуултууд энд автоматаар цуглана."));
+  }
+
+  /* =========================================================
+     10. Асуултын сан
+     ========================================================= */
+
+  function topicOptions(courseId) {
+    const seen = new Map();
+    BANK.forEach(function (q) {
+      if (courseId !== "all" && q.courseId !== courseId) return;
+      seen.set(q.courseId + ":" + q.topicId, { id: q.topicId, title: q.topic });
+    });
+    return Array.from(seen.values());
+  }
+
+  function renderBank() {
+    const courseOptions = [{ id: "all", title: "Бүх хичээл" }].concat(COURSES.map(function (c) { return { id: c.id, title: c.title }; }));
+
+    mainEl.innerHTML =
+      pageHead("Асуултын сан", "Бүх асуулт", "Хичээл, сэдэв, төрлөөр шүүж, асуулт, хариултаа хайж олоорой.") +
+      '<div class="card toolbar">' +
+        '<label class="search">' + icon("search") +
+          '<input id="bankSearch" type="search" placeholder="Асуулт, хариулт хайх…" value="' + escapeHtml(bankFilter.search) + '" autocomplete="off">' +
+        "</label>" +
+        '<select id="bankCourse" class="select" aria-label="Хичээлээр шүүх">' +
+          courseOptions.map(function (c) { return '<option value="' + escapeHtml(c.id) + '"' + (bankFilter.course === c.id ? " selected" : "") + ">" + escapeHtml(c.title) + "</option>"; }).join("") +
+        "</select>" +
+        '<select id="bankTopic" class="select" aria-label="Сэдвээр шүүх"><option value="all">Бүх сэдэв</option>' +
+          topicOptions(bankFilter.course).map(function (t) { return '<option value="' + escapeHtml(t.id) + '"' + (bankFilter.topic === t.id ? " selected" : "") + ">" + escapeHtml(t.title) + "</option>"; }).join("") +
+        "</select>" +
+        '<select id="bankType" class="select" aria-label="Төрлөөр шүүх">' +
+          '<option value="all"' + (bankFilter.type === "all" ? " selected" : "") + ">Бүх төрөл</option>" +
+          '<option value="choice"' + (bankFilter.type === "choice" ? " selected" : "") + ">Сонголттой</option>" +
+          '<option value="short"' + (bankFilter.type === "short" ? " selected" : "") + ">Богино хариулт</option>" +
+        "</select>" +
+      "</div>" +
+      '<div id="bankList"></div>' +
+      '<section class="notes-section">' +
+        '<div class="card-head"><h2>Сэдвийн тэмдэглэл</h2><span class="muted">' + TOPIC_NOTES.filter(function (topic) { return bankFilter.course === "all" || topic.courseId === bankFilter.course; }).length + " сэдэв</span></div>" +
+        TOPIC_NOTES.filter(function (topic) { return bankFilter.course === "all" || topic.courseId === bankFilter.course; }).map(function (topic) {
+          return '<details class="card note-item">' +
+            "<summary><span>" + escapeHtml(topic.title) + '</span><span class="chip chip-soft">' + escapeHtml(topic.course) + "</span></summary>" +
+            (topic.summary ? '<p class="note-summary">' + escapeHtml(topic.summary) + "</p>" : "") +
+            '<div class="notes">' + renderNoteLines(topic.notes) + "</div>" +
+          "</details>";
+        }).join("") +
+      "</section>";
+
+    renderBankList();
+  }
+
+  function bankMatches(q) {
+    if (bankFilter.course !== "all" && q.courseId !== bankFilter.course) return false;
+    if (bankFilter.topic !== "all" && q.topicId !== bankFilter.topic) return false;
+    if (bankFilter.type !== "all" && q.type !== bankFilter.type) return false;
+    const term = bankFilter.search.trim().toLowerCase();
+    if (!term) return true;
+    const haystack = [q.number, q.prompt, q.answer, q.course, q.topic, q.explanation].join(" ").toLowerCase();
+    return haystack.includes(term);
+  }
+
+  function renderBankList() {
+    const listEl = document.getElementById("bankList");
+    if (!listEl) return;
+    const items = BANK.filter(bankMatches);
+
+    if (!items.length) {
+      listEl.innerHTML = emptyState("search", "Илэрц олдсонгүй", "Хайлт эсвэл шүүлтээ өөрчилж үзээрэй.");
+      return;
+    }
+
+    listEl.innerHTML =
+      '<div class="bank-count">' + items.length + " асуулт олдлоо</div>" +
+      '<div class="bank-list">' + items.map(function (q) {
+        const p = peekProgress(q.id);
+        const favorite = !!(p && p.favorite);
+        const statusChips =
+          (p && p.mistake ? '<span class="badge badge-bad">Алдаа</span>' : "") +
+          (favorite ? '<span class="badge badge-star">Дуртай</span>' : "") +
+          '<span class="badge">' + (p ? (p.strength || 0) + "/5" : "шинэ") + "</span>";
+        return '<details class="card bank-item">' +
+          "<summary>" +
+            '<span class="result-num">№' + q.number + "</span>" +
+            '<span class="result-prompt">' + escapeHtml(q.prompt) + "</span>" +
+            '<span class="bank-tags">' + chip(q.course) + statusChips + "</span>" +
+          "</summary>" +
+          '<div class="result-body">' +
+            '<p class="muted">' + escapeHtml(q.course) + " · " + escapeHtml(q.topic) + " · " + (q.type === "choice" ? "Сонголттой" : "Богино хариулт") + "</p>" +
+            (q.type === "choice" ? staticOptions(q, null) : "") +
+            '<div class="answer-box"><p class="answer-label">Хариулт</p><div class="answer-text">' + escapeHtml(q.answer).replace(/\n/g, "<br>") + "</div>" +
+              (q.explanation ? '<p class="answer-note">' + escapeHtml(q.explanation) + "</p>" : "") +
+            "</div>" +
+            '<div class="q-actions"><button class="btn btn-ghost btn-sm" type="button" data-action="favorite" data-qid="' + escapeHtml(q.id) + '" aria-pressed="' + favorite + '">' +
+              icon("star") + " " + (favorite ? "Дуртайгаас хасах" : "Дуртайд хадгалах") +
+            "</button></div>" +
+          "</div>" +
+        "</details>";
+      }).join("") + "</div>";
+  }
+
+  /* =========================================================
+     11. Статистик
+     ========================================================= */
+
+  function sparkline(values) {
+    if (!values.length) return "";
+    const width = 560;
+    const height = 140;
+    const pad = 12;
+
+    if (values.length === 1) {
+      const y = height - pad - (clamp(values[0], 0, 100) / 100) * (height - pad * 2);
+      return '<svg class="sparkline" viewBox="0 0 ' + width + " " + height + '" preserveAspectRatio="none" role="img" aria-label="Шалгалтын оноо">' +
+        '<line x1="' + pad + '" y1="' + y.toFixed(1) + '" x2="' + (width - pad) + '" y2="' + y.toFixed(1) + '" stroke="rgba(20,33,61,.15)" stroke-dasharray="6 6"/>' +
+        '<circle cx="' + width / 2 + '" cy="' + y.toFixed(1) + '" r="7" fill="var(--navy)"/>' +
+        '<text x="' + width / 2 + '" y="' + (y - 18).toFixed(1) + '" text-anchor="middle" font-size="20" font-weight="700" fill="var(--navy)">' + values[0] + "%</text>" +
+      "</svg>";
+    }
+
+    const step = (width - pad * 2) / (values.length - 1);
+    const points = values.map(function (value, index) {
+      const x = pad + index * step;
+      const y = height - pad - (clamp(value, 0, 100) / 100) * (height - pad * 2);
+      return x.toFixed(1) + "," + y.toFixed(1);
+    });
+    const area = points + " " + (width - pad) + "," + (height - pad) + " " + pad + "," + (height - pad);
+    return '<svg class="sparkline" viewBox="0 0 ' + width + " " + height + '" preserveAspectRatio="none" role="img" aria-label="Шалгалтын онооны түүх">' +
+      '<polygon points="' + area + '" fill="rgba(20,33,61,.06)"/>' +
+      '<polyline points="' + points.join(" ") + '" fill="none" stroke="var(--navy)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>' +
+      values.map(function (value, index) {
+        const x = pad + index * step;
+        const y = height - pad - (clamp(value, 0, 100) / 100) * (height - pad * 2);
+        return '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4" fill="#fff" stroke="var(--navy)" stroke-width="2.5"/>';
+      }).join("") +
+    "</svg>";
+  }
+
+  function renderStats() {
+    const snapshot = statsSnapshot();
+    const average = averageExamPercent();
+    const mastered = masteryCount();
+    const percent = overallPercent();
+    const recentExams = state.exams.slice(0, 8);
+    const chartValues = state.exams.slice(0, 12).map(function (e) { return e.percent || 0; }).reverse();
+
+    const courseRows = COURSES.map(function (course) {
+      const questions = BANK.filter(function (q) { return q.courseId === course.id; });
+      const sum = questions.reduce(function (total, q) { return total + strengthOf(q); }, 0);
+      const pct = questions.length ? Math.round((sum / (questions.length * 5)) * 100) : 0;
+      return { title: course.title, total: questions.length, pct: pct };
+    }).filter(function (row) { return row.total > 0; });
+
+    const topicMap = new Map();
+    BANK.forEach(function (q) {
+      const key = q.courseId + ":" + q.topicId;
+      if (!topicMap.has(key)) topicMap.set(key, { title: q.topic, course: q.course, total: 0, sum: 0 });
+      const row = topicMap.get(key);
+      row.total += 1;
+      row.sum += strengthOf(q);
+    });
+    const weakTopics = Array.from(topicMap.values())
+      .map(function (row) { return { title: row.title, course: row.course, pct: Math.round((row.sum / (row.total * 5)) * 100) }; })
+      .sort(function (a, b) { return a.pct - b.pct; })
+      .slice(0, 5);
+
+    mainEl.innerHTML =
+      pageHead("Статистик", "Бэлтгэлийн үзүүлэлт", "Суралцсан хугацаа, оноо, сэдэв тус бүрийн түвшингээ хянаарай.") +
+
+      '<section class="stat-grid">' +
+        statCard("Суралцсан хугацаа", formatDuration(state.totals.seconds), "нийт") +
+        statCard("Цээжилсэн", mastered + " / " + BANK.length, "4+ түвшин") +
+        statCard("Зөв хариултын хувь", snapshot.correct + snapshot.wrong ? snapshot.accuracy + "%" : "—", snapshot.correct + " зөв · " + snapshot.wrong + " буруу") +
+        statCard("Шалгалтын дундаж", average === null ? "—" : average + "%", state.exams.length + " шалгалт") +
+      "</section>" +
+
+      '<section class="dash-grid">' +
+        '<div class="card">' +
+          '<div class="card-head"><h2>Шалгалтын онооны түүх</h2><span class="muted">' + (average === null ? "—" : average + "% дундаж") + "</span></div>" +
+          (state.exams.length
+            ? sparkline(chartValues) +
+              '<ul class="history-list">' + recentExams.map(function (e) {
+                return "<li><span>" + new Date(e.at).toLocaleDateString("mn-MN") + " · " + escapeHtml(e.scope || "") + "</span><strong>" + (e.percent || 0) + "%</strong></li>";
+              }).join("") + "</ul>"
+            : '<p class="muted">Шалгалт өгсний дараа онооны түүх энд харагдана.</p>') +
+        "</div>" +
+
+        '<div class="card">' +
+          '<div class="card-head"><h2>Ерөнхий ахиц</h2><span class="muted">' + percent + "%</span></div>" +
+          '<div class="overall-bar"><span style="width:' + percent + '%"></span></div>' +
+          '<p class="muted">' + mastered + " асуулт цээжилсэн, " + (BANK.length - mastered) + " асуулт үлдсэн.</p>" +
+          '<div class="card-head spaced"><h3>Хичээл тус бүр</h3></div>' +
+          courseRows.map(function (row) {
+            return '<div class="bar-row">' +
+              '<div class="bar-row-head"><span>' + escapeHtml(row.title) + "</span><strong>" + row.pct + "%</strong></div>" +
+              '<div class="bar"><span style="width:' + row.pct + '%"></span></div>' +
+            "</div>";
+          }).join("") +
+          '<div class="card-head spaced"><h3>Хамгийн сул сэдвүүд</h3></div>' +
+          weakTopics.map(function (row) {
+            return '<div class="bar-row">' +
+              '<div class="bar-row-head"><span>' + escapeHtml(row.title) + ' <span class="muted">· ' + escapeHtml(row.course) + "</span></span><strong>" + row.pct + "%</strong></div>" +
+              '<div class="bar"><span style="width:' + row.pct + '%"></span></div>' +
+            "</div>";
+          }).join("") +
+        "</div>" +
+      "</section>" +
+
+      '<section class="card">' +
+        '<div class="card-head"><h2>Сүүлийн үйл ажиллагаа</h2></div>' +
+        (state.activity.length
+          ? '<ul class="activity-list">' + state.activity.slice(0, 12).map(function (item) {
+              return '<li class="activity-item">' +
+                '<span class="activity-icon">' + activityIcon(item.type) + "</span>" +
+                '<span class="activity-body"><strong>' + escapeHtml(item.title || "") + "</strong>" + (item.detail ? "<span>" + escapeHtml(item.detail) + "</span>" : "") + "</span>" +
+                '<span class="activity-time">' + timeAgo(item.at) + "</span>" +
+              "</li>";
+            }).join("") + "</ul>"
+          : '<p class="muted">Одоогоор үйл ажиллагаа байхгүй.</p>') +
+      "</section>";
+  }
+
+  /* =========================================================
+     12. Тохиргоо
+     ========================================================= */
+
+  function renderSettings() {
+    const settings = state.settings;
+    const bytes = new Blob([JSON.stringify(state)]).size;
+
+    mainEl.innerHTML =
+      pageHead("Тохиргоо", "Тохиргоо", "Аппын үндсэн утга, өгөгдлийн нөөц хуулбарыг удирдана.") +
+      '<div class="settings-grid">' +
+        '<section class="card">' +
+          "<h2>Суралцах</h2>" +
+          '<div class="form-grid">' +
+            '<label class="field"><span>Суралцах сессийн урт</span><input type="number" min="1" max="100" value="' + escapeHtml(settings.studySize) + '" data-setting="studySize"></label>' +
+            '<label class="field"><span>Шалгалтын асуултын тоо</span><select data-setting="examCount">' +
+              [5, 10, 20, 30, 50].map(function (n) { return '<option value="' + n + '"' + (Number(settings.examCount) === n ? " selected" : "") + ">" + n + "</option>"; }).join("") +
+              '<option value="all"' + (settings.examCount === "all" ? " selected" : "") + ">Бүгд</option>" +
+            "</select></label>" +
+            '<label class="field"><span>Шалгалтын хугацаа (минут)</span><input type="number" min="0" max="180" value="' + escapeHtml(settings.examMinutes) + '" data-setting="examMinutes"></label>' +
+          "</div>" +
+          '<p class="hint">0 минут гэдэг нь хугацаагүй шалгалт гэсэн үг.</p>' +
+        "</section>" +
+
+        '<section class="card">' +
+          "<h2>Өгөгдөл</h2>" +
+          '<p class="muted">Бүх явц, шалгалтын түүх, дуртай асуултууд энэ хөтчид хадгалагдана. Одоогийн хэмжээ: ' + Math.max(1, Math.round(bytes / 1024)) + " KB.</p>" +
+          '<div class="settings-actions">' +
+            '<button class="btn btn-secondary" type="button" data-action="settings-export">' + icon("download") + " Нөөц хуулбар татах</button>" +
+            '<button class="btn btn-secondary" type="button" data-action="settings-import">' + icon("upload") + " Нөөц хуулбар оруулах</button>" +
+            '<input type="file" id="importFile" accept=".json,application/json" hidden>' +
+            '<button class="btn btn-danger" type="button" data-action="settings-reset">' + icon("trash") + " Бүх явцыг устгах</button>" +
+          "</div>" +
+        "</section>" +
+
+        '<section class="card">' +
+          "<h2>Тухай</h2>" +
+          '<p class="muted">Лянхуа нь зөвхөн таны хөтчид ажилладаг хувийн шалгалтын бэлтгэлийн апп. Бүртгэл, сервер, интернэт шаардлагагүй.</p>' +
+          '<ul class="plain-list">' +
+            "<li>" + BANK.length + " асуулт, " + TOPIC_NOTES.length + " сэдвийн тэмдэглэл</li>" +
+            "<li>Ухаалаг давталт: сул асуултыг илүү олон санал болгодог</li>" +
+            "<li>Өгөгдөл хөтчийн localStorage-д хадгалагдана</li>" +
+          "</ul>" +
+        "</section>" +
+      "</div>";
+  }
+
+  function exportData() {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "lyanhua-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast("Нөөц хуулбар татагдлаа");
+  }
+
+  function importData(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (!parsed || typeof parsed !== "object" || !parsed.progress) throw new Error("bad");
+        if (!window.confirm("Одоогийн явцыг оруулсан хуулбараар солих уу?")) return;
+        const base = defaultState();
+        state = {
+          version: VERSION,
+          progress: parsed.progress || {},
+          exams: Array.isArray(parsed.exams) ? parsed.exams : [],
+          activity: Array.isArray(parsed.activity) ? parsed.activity : [],
+          totals: Object.assign({}, base.totals, parsed.totals || {}),
+          settings: Object.assign({}, base.settings, parsed.settings || {})
+        };
+        save();
+        render();
+        toast("Өгөгдөл орууллаа");
+      } catch (error) {
+        toast("Файл уншихад алдаа гарлаа");
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function resetData() {
+    if (!window.confirm("Бүх явц, шалгалтын түүх, тэмдэглэл устах болно. Итгэлтэй байна уу?")) return;
     try {
       window.localStorage.removeItem(STORAGE_KEY);
-    } catch (error) {
-      /* ignore */
-    }
+    } catch (error) { /* ignore */ }
+    state = defaultState();
+    studyState = null;
+    flashState = null;
+    examState = null;
+    stopExamTimer();
     render();
+    toast("Өгөгдөл устгагдлаа");
   }
 
-  mainEl.addEventListener("click", function (event) {
+  /* =========================================================
+     13. Үйл явдлын зохицуулалт
+     ========================================================= */
+
+  function onAction(action, element) {
+    if (action === "menu-toggle") { toggleMobileNav(); return; }
+    if (action === "favorite") {
+      const qid = element.getAttribute("data-qid");
+      const favorite = toggleFavorite(qid);
+      if (route === "study") renderStudyView();
+      else if (route === "cards") renderFlashView();
+      else if (route === "bank") renderBankList();
+      toast(favorite ? "Дуртай асуултад нэмлээ" : "Дуртайгаас хаслаа");
+      return;
+    }
+
+    if (action === "study-reveal") {
+      const item = studyState.items[studyState.index];
+      item.revealed = true;
+      renderStudyView();
+    } else if (action === "study-known") markStudy(true);
+    else if (action === "study-again") markStudy(false);
+    else if (action === "study-prev") moveStudy(-1);
+    else if (action === "study-next") moveStudy(1);
+    else if (action === "study-shuffle") shuffleStudyRemaining();
+    else if (action === "study-new") { startStudySession(null); renderStudyView(); }
+
+    else if (action === "flash-flip") {
+      const item = flashState.items[flashState.index];
+      item.flipped = !item.flipped;
+      renderFlashView();
+    } else if (action === "flash-known") markFlash(true);
+    else if (action === "flash-again") markFlash(false);
+    else if (action === "flash-prev") moveFlash(-1);
+    else if (action === "flash-next") moveFlash(1);
+    else if (action === "flash-new") { startFlashSession(); renderFlashView(); }
+
+    else if (action === "exam-start") startExam();
+    else if (action === "exam-finish") finishExam(false);
+    else if (action === "exam-answer") {
+      if (!examState) return;
+      examState.answers[examState.questions[examState.index].id] = Number(element.getAttribute("data-index"));
+      renderExamRun();
+      updateTimerDisplay();
+    } else if (action === "exam-jump") {
+      examState.index = Number(element.getAttribute("data-index"));
+      renderExamRun();
+      updateTimerDisplay();
+    } else if (action === "exam-prev") {
+      examState.index = clamp(examState.index - 1, 0, examState.questions.length - 1);
+      renderExamRun();
+      updateTimerDisplay();
+    } else if (action === "exam-next") {
+      examState.index = clamp(examState.index + 1, 0, examState.questions.length - 1);
+      renderExamRun();
+      updateTimerDisplay();
+    } else if (action === "exam-skip") {
+      examState.index = clamp(examState.index + 1, 0, examState.questions.length - 1);
+      renderExamRun();
+      updateTimerDisplay();
+    } else if (action === "exam-new") {
+      examState = null;
+      stopExamTimer();
+      renderExamSetup();
+    } else if (action === "exam-grade") {
+      gradePending(element.getAttribute("data-qid"), element.getAttribute("data-grade") === "correct");
+    }
+
+    else if (action === "mistakes-review") {
+      startStudySession(mistakeQuestions());
+      window.location.hash = "#/study";
+    } else if (action === "mistake-clear") {
+      const p = getProgress(element.getAttribute("data-qid"));
+      p.mistake = false;
+      save();
+      renderMistakes();
+      toast("Алдааны сангаас хаслаа");
+    } else if (action === "mistake-single") {
+      const q = findQuestion(element.getAttribute("data-qid"));
+      startStudySession(q ? [q] : []);
+      window.location.hash = "#/study";
+    }
+
+    else if (action === "settings-export") exportData();
+    else if (action === "settings-import") {
+      const input = document.getElementById("importFile");
+      if (input) input.click();
+    } else if (action === "settings-reset") resetData();
+  }
+
+  document.addEventListener("click", function (event) {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
 
     const actionEl = target.closest("[data-action]");
     if (actionEl) {
-      const action = actionEl.getAttribute("data-action");
-      if (action === "print") window.print();
-      else if (action === "deck-prev") moveDeck(-1);
-      else if (action === "deck-next") moveDeck(1);
-      else if (action === "deck-shuffle") shuffleDeck();
-      else if (action === "quiz-answer") answerQuestion(Number(actionEl.getAttribute("data-index")));
-      else if (action === "quiz-next") nextQuestion();
-      else if (action === "quiz-restart") restartQuiz();
-      else if (action === "reset-progress") resetProgress();
+      onAction(actionEl.getAttribute("data-action"), actionEl);
       return;
     }
 
-    if (target.closest("#deck-card")) flipCard();
+    if (sidebarEl && sidebarEl.classList.contains("is-open") &&
+        !target.closest("#sidebar") && !target.closest('[data-action="menu-toggle"]')) {
+      closeMobileNav();
+    }
   });
 
-  document.addEventListener("keydown", function (event) {
-    if (!document.getElementById("deck-card")) return;
+  document.addEventListener("input", function (event) {
+    const target = event.target;
+    if (!target) return;
 
-    const active = document.activeElement;
-    const tagName = active ? active.tagName : "";
+    if (target.id === "bankSearch") {
+      bankFilter.search = target.value;
+      renderBankList();
+      return;
+    }
 
-    if (event.key === "ArrowRight") {
-      event.preventDefault();
-      moveDeck(1);
-    } else if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      moveDeck(-1);
-    } else if ((event.key === " " || event.key === "Spacebar") &&
-      tagName !== "BUTTON" && tagName !== "A" &&
-      tagName !== "INPUT" && tagName !== "TEXTAREA" && tagName !== "SELECT") {
-      event.preventDefault();
-      flipCard();
+    if (target.id === "examAnswerInput" && examState) {
+      examState.answers[examState.questions[examState.index].id] = target.value;
+      refreshExamProgress();
+    }
+  });
+
+  document.addEventListener("change", function (event) {
+    const target = event.target;
+    if (!target) return;
+
+    if (target.id === "bankCourse") {
+      bankFilter.course = target.value;
+      bankFilter.topic = "all";
+      renderBank();
+      return;
+    }
+    if (target.id === "bankTopic") {
+      bankFilter.topic = target.value;
+      renderBankList();
+      return;
+    }
+    if (target.id === "bankType") {
+      bankFilter.type = target.value;
+      renderBankList();
+      return;
+    }
+    if (target.id === "importFile") {
+      importData(target.files && target.files[0]);
+      target.value = "";
+      return;
+    }
+    if (target.hasAttribute("data-setting")) {
+      const key = target.getAttribute("data-setting");
+      const raw = target.value;
+      const value = key === "examCount" && raw === "all" ? "all" : Number(raw);
+      if (value === "all" || !Number.isNaN(value)) {
+        state.settings[key] = value;
+        save();
+        toast("Хадгалагдлаа");
+      }
     }
   });
 
@@ -695,6 +1797,14 @@
     mainEl.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") closeMobileNav();
+  });
+
+  /* =========================================================
+     14. Эхлэл
+     ========================================================= */
 
   render();
 })();
