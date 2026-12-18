@@ -68,6 +68,9 @@
   let oralState = null;
   let oralRecognition = null;
   let oralListening = false;
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchMoved = false;
   let currentUser = null;
   let examTimer = null;
   let bankFilter = { course: "all", topic: "all", type: "all", creator: "all", search: "" };
@@ -718,9 +721,25 @@
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (error) { /* ignore */ }
     rebuildBank(state.custom);
-    studyState = null;
-    flashState = null;
-    if (route === "exam" && examState && !examState.finished) return;
+
+    const pruneSession = function (session) {
+      if (!session || !Array.isArray(session.items)) return session;
+      session.items = session.items.filter(function (i) { return findQuestion(i.qid); });
+      if (!session.items.length) return null;
+      session.index = clamp(session.index || 0, 0, session.items.length - 1);
+      return session;
+    };
+    studyState = pruneSession(studyState);
+    flashState = pruneSession(flashState);
+    oralState = pruneSession(oralState);
+
+    const activeTag = document.activeElement ? document.activeElement.tagName : "";
+    const interacting =
+      activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT" ||
+      oralListening ||
+      (route === "exam" && examState && !examState.finished) ||
+      (route === "oral" && oralState && !oralState.finished);
+    if (interacting) return;
     render();
   }
 
@@ -1069,7 +1088,6 @@
     const delta = Math.min(now - clockStart, 10 * 60 * 1000);
     if (delta > 1500) {
       addStudySeconds(Math.round(delta / 1000));
-      save();
     }
     clockStart = now;
   }
@@ -3202,7 +3220,31 @@
     } else if (action === "settings-reset") resetData();
   }
 
+  document.addEventListener("touchstart", function (event) {
+    const t = event.touches && event.touches[0];
+    if (!t) return;
+    touchStartX = t.clientX;
+    touchStartY = t.clientY;
+    touchMoved = false;
+  }, { passive: true });
+
+  document.addEventListener("touchmove", function (event) {
+    const t = event.touches && event.touches[0];
+    if (!t) return;
+    if (Math.abs(t.clientX - touchStartX) > 12 || Math.abs(t.clientY - touchStartY) > 12) touchMoved = true;
+  }, { passive: true });
+
+  window.addEventListener("pagehide", function () { save(); });
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") save();
+  });
+
   document.addEventListener("click", function (event) {
+    if (touchMoved) {
+      touchMoved = false;
+      event.preventDefault();
+      return;
+    }
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
 
