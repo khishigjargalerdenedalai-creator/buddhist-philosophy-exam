@@ -19,6 +19,17 @@
   const AI_PROVIDER_KEY = "exam-ai-provider-v1";
   const AI_KEY_KEY = "exam-ai-key-v1";
   const HIDDEN_COURSES = new Set(["zod"]);
+  const DETAIL_FROM_INDEX = {
+    "gem-5": 1,
+    "horon-8": 1,
+    "huch-6": 1,
+    "zorilgo-4": 1,
+    "zalhuu-3": 1,
+    "ijod-shi": 1,
+    "samsug-8": 3,
+    "sems-niwa": 2,
+    "orbuud-18": 0
+  };
   const NAMES = [
     "Алтансүх", "Амгалан", "Баясгалан", "Бороон", "Жамсранжав", "Занабазар",
     "Лхамдаш", "Солонго", "Хишигдэлгэр", "Хишигжаргал", "Цогт-Очир", "Цырен",
@@ -28,13 +39,12 @@
 
   const NAV = [
     { id: "home", label: "Нүүр хуудас", hash: "#/" },
+    { id: "bank", label: "Асуулт, хариулт", hash: "#/bank" },
     { id: "study", label: "Суралцах", hash: "#/study" },
-    { id: "oral", label: "Аман шалгалт", hash: "#/oral" },
-    { id: "exam", label: "Шалгалт", hash: "#/exam" },
     { id: "cards", label: "Флаш карт", hash: "#/cards" },
+    { id: "exam", label: "Шалгалт өгөх", hash: "#/exam" },
     { id: "mistakes", label: "Алдааны сан", hash: "#/mistakes" },
-    { id: "bank", label: "Асуултын сан", hash: "#/bank" },
-    { id: "stats", label: "Статистик", hash: "#/stats" }
+    { id: "stats", label: "Явц", hash: "#/stats" }
   ];
 
   const mainEl = document.getElementById("main");
@@ -49,6 +59,8 @@
   let examState = null;
   let customFormOpen = false;
   let editingCustomId = null;
+  let editingStudentAnswer = null;
+  let studyPickCourseId = "all";
   let remoteDoc = null;
   let remoteTimer = null;
   let lastPushedJson = "";
@@ -469,12 +481,15 @@
             options: item.options.slice(),
             correctIndex: answer,
             explanation: item.explanation || "",
-            createdBy: defaultCreator
+            createdBy: defaultCreator,
+            detail: false
           });
         });
 
         (topic.qa || []).forEach(function (item, index) {
           if (!item || !item.q) return;
+          const detailFrom = DETAIL_FROM_INDEX[topicId];
+          const isDetail = typeof detailFrom === "number" && index >= detailFrom;
           items.push({
             id: course.id + ":" + topicId + ":qa-" + index,
             courseId: course.id,
@@ -487,7 +502,8 @@
             options: [],
             correctIndex: -1,
             explanation: "",
-            createdBy: defaultCreator
+            createdBy: defaultCreator,
+            detail: isDetail
           });
         });
 
@@ -505,7 +521,8 @@
             options: [],
             correctIndex: -1,
             explanation: "",
-            createdBy: defaultCreator
+            createdBy: defaultCreator,
+            detail: false
           });
         });
       });
@@ -534,7 +551,8 @@
         correctIndex: correctIndex,
         explanation: item.explanation || "",
         createdBy: item.createdBy || "",
-        custom: true
+        custom: true,
+        detail: false
       });
     });
 
@@ -574,6 +592,10 @@
     return BY_ID.get(id) || null;
   }
 
+  function mainQuestions() {
+    return BANK.filter(function (q) { return !q.detail; });
+  }
+
   /* =========================================================
      3. Хадгалалт ба явц
      ========================================================= */
@@ -584,6 +606,7 @@
       progress: {},
       progressByUser: {},
       totalsByUser: {},
+      studentAnswers: {},
       legacyMigratedTo: null,
       custom: [],
       exams: [],
@@ -604,6 +627,7 @@
         progress: parsed.progress || {},
         progressByUser: parsed.progressByUser && typeof parsed.progressByUser === "object" ? parsed.progressByUser : {},
         totalsByUser: parsed.totalsByUser && typeof parsed.totalsByUser === "object" ? parsed.totalsByUser : {},
+        studentAnswers: parsed.studentAnswers && typeof parsed.studentAnswers === "object" ? parsed.studentAnswers : {},
         legacyMigratedTo: parsed.legacyMigratedTo || null,
         custom: Array.isArray(parsed.custom) ? parsed.custom : [],
         exams: Array.isArray(parsed.exams) ? parsed.exams : [],
@@ -681,6 +705,7 @@
       progress: parsed.progress || {},
       progressByUser: parsed.progressByUser && typeof parsed.progressByUser === "object" ? parsed.progressByUser : {},
       totalsByUser: parsed.totalsByUser && typeof parsed.totalsByUser === "object" ? parsed.totalsByUser : {},
+        studentAnswers: parsed.studentAnswers && typeof parsed.studentAnswers === "object" ? parsed.studentAnswers : {},
       legacyMigratedTo: parsed.legacyMigratedTo || null,
       custom: Array.isArray(parsed.custom) ? parsed.custom : [],
       exams: Array.isArray(parsed.exams) ? parsed.exams : [],
@@ -1012,6 +1037,26 @@
     p.lastSource = source;
   }
 
+  function applyRating(question, rating, source) {
+    if (!question || !currentUser) return;
+    const value = clamp(Math.round(Number(rating) || 0), 1, 5);
+    const p = getProgress(question.id);
+    p.strength = value;
+    if (value >= 4) {
+      p.correct = (p.correct || 0) + 1;
+      p.lastResult = "correct";
+      p.mistake = false;
+    } else if (value <= 2) {
+      p.wrong = (p.wrong || 0) + 1;
+      p.lastResult = "wrong";
+      p.mistake = true;
+    } else {
+      p.lastResult = "partial";
+    }
+    p.lastReviewed = Date.now();
+    p.lastSource = source;
+  }
+
   function toggleFavorite(id) {
     const p = getProgress(id);
     p.favorite = !p.favorite;
@@ -1223,20 +1268,109 @@
      6. Суралцах
      ========================================================= */
 
-  function startStudySession(pool) {
-    const source = pool && pool.length ? pool : BANK;
-    const size = pool ? source.length : Math.max(1, Number(state.settings.studySize) || 10);
-    const picked = pickSmart(source, Math.min(size, source.length));
+  function buildRoundPool(pool, size, round) {
+    const target = Math.min(size || pool.length, pool.length);
+    if (!round || round <= 1 || target >= pool.length) {
+      return target >= pool.length ? shuffle(pool.slice()) : pickSmart(pool, target);
+    }
+
+    const effectiveStrength = function (q) {
+      const p = peekProgress(q.id);
+      return p ? (p.strength || 0) : 2.5;
+    };
+    const sorted = pool.slice().sort(function (a, b) {
+      const sa = effectiveStrength(a);
+      const sb = effectiveStrength(b);
+      if (sa !== sb) return sa - sb;
+      const ma = isMistake(a) ? 0 : 1;
+      const mb = isMistake(b) ? 0 : 1;
+      if (ma !== mb) return ma - mb;
+      const ta = (peekProgress(a.id) || {}).lastReviewed || 0;
+      const tb = (peekProgress(b.id) || {}).lastReviewed || 0;
+      return ta - tb;
+    });
+
+    const weakCount = Math.min(target, Math.ceil(target * 0.7));
+    const weak = sorted.slice(0, weakCount);
+    const rest = sorted.slice(weakCount);
+    const extra = pickSmart(rest, Math.min(target - weak.length, rest.length));
+    return weak.concat(extra);
+  }
+
+  function startStudySession(courseOrPool, size, round) {
+    let picked;
+    let courseId = "all";
+    let sessionSize = size;
+
+    if (Array.isArray(courseOrPool)) {
+      picked = shuffle(courseOrPool.slice());
+      courseId = "mistakes";
+      sessionSize = picked.length;
+      round = 1;
+    } else {
+      courseId = courseOrPool || "all";
+      const pool = BANK.filter(function (q) {
+        return courseId === "all" || q.courseId === courseId;
+      });
+      picked = buildRoundPool(pool, sessionSize, round || 1);
+    }
+
     studyState = {
-      items: picked.map(function (q) { return { qid: q.id, revealed: false, result: null }; }),
+      courseId: courseId,
+      round: round || 1,
+      size: sessionSize,
+      items: picked.map(function (q) { return { qid: q.id, revealed: false, result: null, rating: null }; }),
       index: 0,
       finished: false
     };
   }
 
+  function renderStudySetup() {
+    const courses = COURSES.filter(function (c) {
+      return !HIDDEN_COURSES.has(c.id) && BANK.some(function (q) { return q.courseId === c.id; });
+    });
+    const options = [{ id: "all", title: "Бүх хичээл", count: BANK.length }].concat(courses.map(function (c) {
+      return {
+        id: c.id,
+        title: c.title,
+        count: BANK.filter(function (q) { return q.courseId === c.id; }).length
+      };
+    }));
+    if (!options.some(function (o) { return o.id === studyPickCourseId; })) studyPickCourseId = "all";
+
+    const savedSize = Number(state.settings.studySize) || 10;
+    const selectedSize = [5, 10, 20].indexOf(savedSize) !== -1 ? savedSize : 10;
+
+    mainEl.innerHTML =
+      pageHead("Суралцах", "Хичээлээ сонгоно уу", "Хичээл болон асуултын тоогоо сонгоод эхлэнэ үү.") +
+      '<section class="card study-setup">' +
+        "<h2>Хичээл</h2>" +
+        '<div class="course-pick-list">' +
+          options.map(function (o) {
+            return '<button class="course-pick' + (o.id === studyPickCourseId ? " is-selected" : "") + '" type="button" data-action="study-pick-course" data-course="' + escapeHtml(o.id) + '">' +
+              "<span>" + escapeHtml(o.title) + "</span>" +
+              "<small>" + o.count + " асуулт</small>" +
+            "</button>";
+          }).join("") +
+        "</div>" +
+        '<div class="form-grid">' +
+          '<label class="field"><span>Асуултын тоо</span><select id="studySizeSelect" class="select">' +
+            [5, 10, 20].map(function (n) {
+              return '<option value="' + n + '"' + (selectedSize === n ? " selected" : "") + ">" + n + " асуулт</option>";
+            }).join("") +
+            '<option value="all">Бүгд</option>' +
+          "</select></label>" +
+        "</div>" +
+        '<button class="btn btn-primary btn-lg" type="button" data-action="study-start">' + icon("play") + " Эхлэх</button>" +
+      "</section>";
+  }
+
   function renderStudy() {
-    if (!studyState || studyState.finished) startStudySession(null);
-    renderStudyView();
+    if (studyState && studyState.items && studyState.items.length) {
+      renderStudyView();
+      return;
+    }
+    renderStudySetup();
   }
 
   function studyAnswerBlock(q) {
@@ -1251,19 +1385,22 @@
     if (!studyState) return;
 
     if (studyState.finished) {
-      const known = studyState.items.filter(function (i) { return i.result === "correct"; }).length;
-      const again = studyState.items.filter(function (i) { return i.result === "wrong"; }).length;
-      mainEl.innerHTML = pageHead("Суралцах", "Сесс дууслаа", "Мэдсэн эсэхээ тэмдэглэснээр ухаалаг давталтын дараалал шинэчлэгддэг.") +
+      const good = studyState.items.filter(function (i) { return i.rating != null && i.rating >= 4; }).length;
+      const mid = studyState.items.filter(function (i) { return i.rating === 3; }).length;
+      const weak = studyState.items.filter(function (i) { return i.rating != null && i.rating <= 2; }).length;
+      const unrated = studyState.items.length - good - mid - weak;
+      mainEl.innerHTML = pageHead("Суралцах", "Сесс дууслаа", (studyState.round > 1 ? studyState.round + " дахь давталт дууслаа. " : "") + "Дараагийн давталтад сул асуултуудыг эхэнд тавина.") +
         '<div class="card session-result">' +
-          '<div class="result-big"><strong>' + known + " / " + studyState.items.length + "</strong><span>мэдсэн</span></div>" +
+          '<div class="result-big"><strong>' + good + " / " + studyState.items.length + "</strong><span>сайн мэдсэн</span></div>" +
           '<div class="mini-stats">' +
-            "<div><strong>" + known + "</strong><span>мэдсэн</span></div>" +
-            "<div><strong>" + again + "</strong><span>дахин</span></div>" +
-            "<div><strong>" + (studyState.items.length - known - again) + "</strong><span>тэмдэглээгүй</span></div>" +
+            "<div><strong>" + good + "</strong><span>сайн (4–5)</span></div>" +
+            "<div><strong>" + mid + "</strong><span>дунд (3)</span></div>" +
+            "<div><strong>" + weak + "</strong><span>сул (1–2)</span></div>" +
+            "<div><strong>" + unrated + "</strong><span>үнэлээгүй</span></div>" +
           "</div>" +
           '<div class="progress-actions">' +
-            '<button class="btn btn-primary" type="button" data-action="study-new">Шинэ сесс</button>' +
-            '<a class="btn btn-secondary" href="#/mistakes">Алдааны сан</a>' +
+            '<button class="btn btn-primary" type="button" data-action="study-again-round">Дахин суралцах</button>' +
+            '<button class="btn btn-secondary" type="button" data-action="study-setup">Хичээл сонгох</button>' +
           "</div>" +
         "</div>";
       return;
@@ -1274,13 +1411,13 @@
     if (!q) return;
     const p = peekProgress(q.id);
     const favorite = !!(p && p.favorite);
-    const marked = item.result;
+    const marked = item.rating != null;
     const percent = Math.round((studyState.index / studyState.items.length) * 100);
 
     mainEl.innerHTML =
       pageHead("Суралцах", "Асуулт давтах", "Эхлээд хариултаа бодоод, дараа нь хариултыг нээж өөрийгөө үнэлээрэй.",
         '<button class="btn btn-ghost" type="button" data-action="study-shuffle">' + icon("shuffle") + " Холих</button>" +
-        '<button class="btn btn-ghost" type="button" data-action="study-new">Шинэ сесс</button>') +
+        '<button class="btn btn-ghost" type="button" data-action="study-setup">' + icon("study") + " Хичээл сонгох</button>") +
 
       '<div class="session-meta"><span>Асуулт ' + (studyState.index + 1) + " / " + studyState.items.length + "</span><span>" + percent + "%</span></div>" +
       '<div class="bar"><span style="width:' + percent + '%"></span></div>' +
@@ -1290,7 +1427,7 @@
           "<span>№" + q.number + "</span>" +
           chip(q.course) +
           chip(q.topic, "soft") +
-          (marked ? '<span class="badge ' + (marked === "correct" ? "badge-ok" : "badge-bad") + '">' + (marked === "correct" ? "Мэдсэн" : "Дахин") + "</span>" : "") +
+          (marked ? '<span class="badge ' + (item.rating >= 4 ? "badge-ok" : item.rating === 3 ? "badge-pending" : "badge-bad") + '">' + item.rating + "/5</span>" : "") +
         "</div>" +
         '<h2 class="q-prompt">' + escapeHtml(q.prompt) + "</h2>" +
         (q.type === "choice" && item.revealed ? staticOptions(q, null) : "") +
@@ -1307,8 +1444,15 @@
           (marked
             ? '<button class="btn btn-primary" type="button" data-action="study-next">Дараах асуулт ' + icon("right") + "</button>"
             : item.revealed
-              ? '<button class="btn btn-secondary" type="button" data-action="study-again">↻ Дахин</button>' +
-                '<button class="btn btn-primary" type="button" data-action="study-known">✓ Мэдсэн</button>'
+              ? '<div class="study-ratings" role="group" aria-label="Хэр сайн мэдэж байгаагаа 1-5 үнэлэх">' +
+                  [1, 2, 3, 4, 5].map(function (v) {
+                    const labels = { 1: "Муу", 2: "Сул", 3: "Дунд", 4: "Сайн", 5: "Маш сайн" };
+                    return '<button class="rating-btn rating-' + v + '" type="button" data-action="study-rate" data-rating="' + v + '" aria-label="' + v + " - " + labels[v] + '">' +
+                      "<b>" + v + "</b><span>" + labels[v] + "</span>" +
+                    "</button>";
+                  }).join("") +
+                "</div>" +
+                '<p class="study-rate-hint">Хэр сайн мэдэж байгаагаа сонгоно уу</p>'
               : '<button class="btn btn-primary btn-lg" type="button" data-action="study-reveal">Хариулт харах</button>') +
         "</div>" +
       "</article>";
@@ -1327,22 +1471,26 @@
     }).join("") + "</div>";
   }
 
-  function markStudy(correct) {
+  function rateStudy(rating) {
     if (!studyState || studyState.finished) return;
+    const value = clamp(Math.round(Number(rating) || 0), 1, 5);
     const item = studyState.items[studyState.index];
-    if (item.result) return;
+    if (!item || item.rating != null) return;
     const q = findQuestion(item.qid);
     if (!q) return;
-    item.result = correct ? "correct" : "wrong";
+
+    item.rating = value;
+    item.result = value >= 4 ? "correct" : value === 3 ? "partial" : "wrong";
     item.revealed = true;
-    applyResult(q, correct, "study");
+    applyRating(q, value, "study");
     addActivity({
-      type: correct ? "study" : "mistake",
-      title: correct ? "Мэдсэн" : "Дахин давтах",
+      type: value >= 4 ? "study" : "mistake",
+      title: "Суралцах · үнэлгээ " + value + "/5",
       detail: q.course + " · " + q.prompt.slice(0, 50)
     });
     flushStudyTime();
     save();
+
     if (studyState.index < studyState.items.length - 1) {
       studyState.index += 1;
       renderStudyView();
@@ -1372,7 +1520,8 @@
 
   function startOralSession() {
     const size = Math.max(1, Number(state.settings.studySize) || 10);
-    const picked = pickSmart(BANK, Math.min(size, BANK.length));
+    const pool = mainQuestions();
+    const picked = pickSmart(pool, Math.min(size, pool.length));
     oralState = {
       items: picked.map(function (q) {
         return { qid: q.id, transcript: "", analysis: null, applied: false, grade: null };
@@ -1663,8 +1812,9 @@
      ========================================================= */
 
   function startFlashSession() {
-    const size = Math.min(Math.max(1, Number(state.settings.studySize) || 10), BANK.length);
-    const picked = pickSmart(BANK, size);
+    const pool = mainQuestions();
+    const size = Math.min(Math.max(1, Number(state.settings.studySize) || 10), pool.length);
+    const picked = pickSmart(pool, size);
     flashState = {
       items: picked.map(function (q) { return { qid: q.id, flipped: false, result: null }; }),
       index: 0,
@@ -1768,6 +1918,7 @@
 
   function examPool(scope, type) {
     return BANK.filter(function (q) {
+      if (q.detail) return false;
       if (scope !== "all" && q.courseId !== scope) return false;
       if (type === "choice" && q.type !== "choice") return false;
       if (type === "short" && q.type !== "short") return false;
@@ -2359,13 +2510,62 @@
     toast("Асуулт устгагдлаа");
   }
 
+  function studentAnswersFor(qid) {
+    if (!state.studentAnswers || typeof state.studentAnswers !== "object") state.studentAnswers = {};
+    const list = state.studentAnswers[qid];
+    return Array.isArray(list) ? list : [];
+  }
+
+  function addStudentAnswer(qid, text) {
+    const clean = String(text || "").trim();
+    if (!clean || !currentUser || !qid) return false;
+    if (!state.studentAnswers || typeof state.studentAnswers !== "object") state.studentAnswers = {};
+    if (!Array.isArray(state.studentAnswers[qid])) state.studentAnswers[qid] = [];
+    state.studentAnswers[qid].unshift({
+      id: "sa-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1000000).toString(36),
+      user: currentUser,
+      text: clean,
+      at: Date.now()
+    });
+    save();
+    return true;
+  }
+
+  function deleteStudentAnswer(qid, id) {
+    const list = studentAnswersFor(qid);
+    const item = list.find(function (a) { return a.id === id; });
+    if (!item || item.user !== currentUser) return;
+    if (!window.confirm("Энэ хариултыг устгах уу?")) return;
+    state.studentAnswers[qid] = list.filter(function (a) { return a.id !== id; });
+    if (editingStudentAnswer && editingStudentAnswer.id === id) editingStudentAnswer = null;
+    save();
+  }
+
+  function updateStudentAnswer(qid, id, text) {
+    const clean = String(text || "").trim();
+    if (!clean) return false;
+    const list = studentAnswersFor(qid);
+    const item = list.find(function (a) { return a.id === id; });
+    if (!item || item.user !== currentUser) return false;
+    item.text = clean;
+    item.at = Date.now();
+    save();
+    return true;
+  }
+
+  function reopenBankItem(qid) {
+    document.querySelectorAll(".bank-item").forEach(function (det) {
+      if (det.getAttribute("data-qid") === qid) det.open = true;
+    });
+  }
+
   function renderBank() {
     const courseOptions = [{ id: "all", title: "Бүх хичээл" }].concat(COURSES.filter(function (c) { return !HIDDEN_COURSES.has(c.id); }).map(function (c) { return { id: c.id, title: c.title }; }));
 
     const creators = NAMES.slice();
 
     mainEl.innerHTML =
-      pageHead("Асуултын сан", "Бүх асуулт", "Хичээл, сэдэв, төрлөөр шүүж, асуулт, хариултаа хайж олоорой.",
+      pageHead("Хичээлүүдийн асуултууд", "Асуулт, хариулт", "Асуултыг сонгоод өөрийн хариултаа нэмнэ үү.",
         '<button class="btn btn-primary" type="button" data-action="custom-toggle">' + icon("plus") + " Асуулт нэмэх</button>") +
       (customFormOpen ? renderCustomForm() : "") +
       '<div class="card toolbar">' +
@@ -2389,17 +2589,7 @@
           creators.map(function (name) { return '<option value="' + escapeHtml(name) + '"' + (bankFilter.creator === name ? " selected" : "") + ">" + escapeHtml(name) + "</option>"; }).join("") +
         "</select>" +
       "</div>" +
-      '<div id="bankList"></div>' +
-      '<section class="notes-section">' +
-        '<div class="card-head"><h2>Сэдвийн тэмдэглэл</h2><span class="muted">' + TOPIC_NOTES.filter(function (topic) { return bankFilter.course === "all" || topic.courseId === bankFilter.course; }).length + " сэдэв</span></div>" +
-        TOPIC_NOTES.filter(function (topic) { return bankFilter.course === "all" || topic.courseId === bankFilter.course; }).map(function (topic) {
-          return '<details class="card note-item">' +
-            "<summary><span>" + escapeHtml(topic.title) + '</span><span class="chip chip-soft">' + escapeHtml(topic.course) + "</span></summary>" +
-            (topic.summary ? '<p class="note-summary">' + escapeHtml(topic.summary) + "</p>" : "") +
-            '<div class="notes">' + renderNoteLines(topic.notes) + "</div>" +
-          "</details>";
-        }).join("") +
-      "</section>";
+      '<div id="bankList"></div>';
 
     renderBankList();
   }
@@ -2419,7 +2609,7 @@
   function renderBankList() {
     const listEl = document.getElementById("bankList");
     if (!listEl) return;
-    const items = BANK.filter(bankMatches);
+    const items = BANK.filter(function (q) { return !q.detail && bankMatches(q); });
 
     if (!items.length) {
       listEl.innerHTML = emptyState("search", "Илэрц олдсонгүй", "Хайлт эсвэл шүүлтээ өөрчилж үзээрэй.");
@@ -2431,23 +2621,55 @@
       '<div class="bank-list">' + items.map(function (q) {
         const p = peekProgress(q.id);
         const favorite = !!(p && p.favorite);
-        const statusChips =
-          ((q.custom || q.createdBy) ? '<span class="badge badge-pending">' + escapeHtml(q.createdBy || "Өөрийн") + "</span>" : "") +
-          (p && p.mistake ? '<span class="badge badge-bad">Алдаа</span>' : "") +
-          (favorite ? '<span class="badge badge-star">Дуртай</span>' : "") +
-          '<span class="badge">' + (p ? (p.strength || 0) + "/5" : "шинэ") + "</span>";
-        return '<details class="card bank-item">' +
+        const answers = studentAnswersFor(q.id);
+        const showBuiltIn = !!(q.createdBy || q.custom);
+        const creatorName = q.createdBy || "Өөрийн";
+        const statusChips = (q.custom || q.createdBy) ? chip(creatorName) : "";
+        return '<details class="card bank-item" data-qid="' + escapeHtml(q.id) + '">' +
           "<summary>" +
             '<span class="result-num">№' + q.number + "</span>" +
             '<span class="result-prompt">' + escapeHtml(q.prompt) + "</span>" +
             '<span class="bank-tags">' + chip(q.course) + statusChips + "</span>" +
           "</summary>" +
           '<div class="result-body">' +
-            '<p class="muted">' + escapeHtml(q.course) + " · " + escapeHtml(q.topic) + " · " + (q.type === "choice" ? "Сонголттой" : "Богино хариулт") + (q.createdBy ? " · " + escapeHtml(q.createdBy) : "") + "</p>" +
             (q.type === "choice" ? staticOptions(q, null) : "") +
+            '<div class="student-answers">' +
+              '<p class="answer-label">Сурагчдын хариулт (' + (answers.length + (showBuiltIn ? 1 : 0)) + ")</p>" +
+              (showBuiltIn
+                ? '<div class="student-answer">' +
+                    '<div class="sa-head"><span class="chip">' + escapeHtml(creatorName) + "</span></div>" +
+                    '<div class="sa-text">' + escapeHtml(q.answer).replace(/\n/g, "<br>") + "</div>" +
+                    (q.explanation ? '<p class="answer-note">' + escapeHtml(q.explanation) + "</p>" : "") +
+                  "</div>"
+                : "") +
+              (answers.length
+                ? answers.map(function (a) {
+                    const isEditing = editingStudentAnswer && editingStudentAnswer.qid === q.id && editingStudentAnswer.id === a.id;
+                    return '<div class="student-answer">' +
+                      '<div class="sa-head"><span class="chip">' + escapeHtml(a.user) + "</span>" +
+                      '<span class="muted">' + timeAgo(a.at) + "</span>" +
+                      (a.user === currentUser && !isEditing
+                        ? '<button class="link-btn" type="button" data-action="student-answer-edit" data-qid="' + escapeHtml(q.id) + '" data-aid="' + escapeHtml(a.id) + '">Засах</button>' +
+                          '<button class="link-btn" type="button" data-action="student-answer-delete" data-qid="' + escapeHtml(q.id) + '" data-aid="' + escapeHtml(a.id) + '">Устгах</button>'
+                        : "") +
+                      "</div>" +
+                      (isEditing
+                        ? '<textarea class="sa-edit-input textarea" rows="3">' + escapeHtml(a.text) + "</textarea>" +
+                          '<div class="q-actions">' +
+                            '<button class="btn btn-ghost btn-sm" type="button" data-action="student-answer-cancel-edit" data-qid="' + escapeHtml(q.id) + '">Болих</button>' +
+                            '<button class="btn btn-primary btn-sm" type="button" data-action="student-answer-save" data-qid="' + escapeHtml(q.id) + '" data-aid="' + escapeHtml(a.id) + '">Хадгалах</button>' +
+                          "</div>"
+                        : '<div class="sa-text">' + escapeHtml(a.text).replace(/\n/g, "<br>") + "</div>") +
+                    "</div>";
+                  }).join("")
+                : (showBuiltIn ? "" : '<p class="muted">Одоогоор сурагчийн хариулт байхгүй.</p>')) +
+              '<label class="field"><span>Хариулт нэмэх</span><textarea class="sa-input textarea" rows="3" placeholder="Хариултаа энд бичнэ үү…"></textarea></label>' +
+              '<div class="q-actions"><button class="btn btn-primary btn-sm" type="button" data-action="student-answer-add" data-qid="' + escapeHtml(q.id) + '">Хариулт нэмэх</button></div>' +
+            "</div>" +
+            (showBuiltIn ? "" :
             '<div class="answer-box"><p class="answer-label">Хариулт</p><div class="answer-text">' + escapeHtml(q.answer).replace(/\n/g, "<br>") + "</div>" +
               (q.explanation ? '<p class="answer-note">' + escapeHtml(q.explanation) + "</p>" : "") +
-            "</div>" +
+            "</div>") +
             '<div class="q-actions">' +
               '<button class="btn btn-ghost btn-sm" type="button" data-action="favorite" data-qid="' + escapeHtml(q.id) + '" aria-pressed="' + favorite + '">' +
                 icon("star") + " " + (favorite ? "Дуртайгаас хасах" : "Дуртайд хадгалах") +
@@ -2528,7 +2750,7 @@
       .slice(0, 5);
 
     mainEl.innerHTML =
-      pageHead("Статистик", "Бэлтгэлийн үзүүлэлт", "Суралцсан хугацаа, оноо, сэдэв тус бүрийн түвшингээ хянаарай.") +
+      pageHead("Статистик", "Явц", "Суралцсан хугацаа, оноо, сэдэв тус бүрийн түвшингээ хянаарай.") +
 
       '<section class="stat-grid">' +
         statCard("Суралцсан хугацаа", formatDuration(userSeconds()), "нийт") +
@@ -2747,6 +2969,7 @@
           progress: parsed.progress || {},
           progressByUser: parsed.progressByUser && typeof parsed.progressByUser === "object" ? parsed.progressByUser : {},
           totalsByUser: parsed.totalsByUser && typeof parsed.totalsByUser === "object" ? parsed.totalsByUser : {},
+        studentAnswers: parsed.studentAnswers && typeof parsed.studentAnswers === "object" ? parsed.studentAnswers : {},
           legacyMigratedTo: parsed.legacyMigratedTo || null,
           custom: Array.isArray(parsed.custom) ? parsed.custom : [],
           exams: Array.isArray(parsed.exams) ? parsed.exams : [],
@@ -2795,6 +3018,67 @@
     if (action === "ai-clear") { clearAiSettings(); return; }
     if (action === "fb-connect") { connectFirebaseFromSettings(); return; }
     if (action === "fb-disconnect") { disconnectFirebase(); return; }
+    if (action === "student-answer-edit") {
+      editingStudentAnswer = { qid: element.getAttribute("data-qid"), id: element.getAttribute("data-aid") };
+      renderBankList();
+      reopenBankItem(editingStudentAnswer.qid);
+      const editInput = document.querySelector(".sa-edit-input");
+      if (editInput) {
+        editInput.focus();
+        editInput.setSelectionRange(editInput.value.length, editInput.value.length);
+      }
+      return;
+    }
+    if (action === "student-answer-save") {
+      const qid = element.getAttribute("data-qid");
+      const aid = element.getAttribute("data-aid");
+      const wrap = element.closest(".student-answer");
+      const input = wrap ? wrap.querySelector(".sa-edit-input") : null;
+      const text = input ? input.value : "";
+      if (!String(text).trim()) {
+        toast("Хариултыг бичнэ үү");
+        if (input) input.focus();
+        return;
+      }
+      if (updateStudentAnswer(qid, aid, text)) {
+        editingStudentAnswer = null;
+        toast("Хариулт засагдлаа");
+      }
+      renderBankList();
+      reopenBankItem(qid);
+      return;
+    }
+    if (action === "student-answer-cancel-edit") {
+      const qid = editingStudentAnswer ? editingStudentAnswer.qid : element.getAttribute("data-qid");
+      editingStudentAnswer = null;
+      renderBankList();
+      if (qid) reopenBankItem(qid);
+      return;
+    }
+    if (action === "student-answer-add") {
+      const qid = element.getAttribute("data-qid");
+      const wrap = element.closest(".bank-item");
+      const input = wrap ? wrap.querySelector(".sa-input") : null;
+      const text = input ? input.value : "";
+      if (!String(text).trim()) {
+        toast("Хариултыг бичнэ үү");
+        if (input) input.focus();
+        return;
+      }
+      if (addStudentAnswer(qid, text)) {
+        toast("Таны хариулт нэмэгдлээ");
+        renderBankList();
+        reopenBankItem(qid);
+      }
+      return;
+    }
+    if (action === "student-answer-delete") {
+      const qid = element.getAttribute("data-qid");
+      deleteStudentAnswer(qid, element.getAttribute("data-aid"));
+      renderBankList();
+      reopenBankItem(qid);
+      return;
+    }
     if (action === "custom-toggle") {
       customFormOpen = !customFormOpen;
       if (!customFormOpen) editingCustomId = null;
@@ -2825,12 +3109,29 @@
       const item = studyState.items[studyState.index];
       item.revealed = true;
       renderStudyView();
-    } else if (action === "study-known") markStudy(true);
-    else if (action === "study-again") markStudy(false);
+    } else if (action === "study-rate") rateStudy(Number(element.getAttribute("data-rating")));
     else if (action === "study-prev") moveStudy(-1);
     else if (action === "study-next") moveStudy(1);
     else if (action === "study-shuffle") shuffleStudyRemaining();
-    else if (action === "study-new") { startStudySession(null); renderStudyView(); }
+    else if (action === "study-pick-course") {
+      studyPickCourseId = element.getAttribute("data-course") || "all";
+      renderStudySetup();
+    } else if (action === "study-start") {
+      const sizeSel = document.getElementById("studySizeSelect");
+      const rawSize = sizeSel ? sizeSel.value : "10";
+      const size = rawSize === "all" ? Infinity : Math.max(1, Number(rawSize) || 10);
+      startStudySession(studyPickCourseId, size, 1);
+      renderStudyView();
+    } else if (action === "study-again-round") {
+      if (studyState) {
+        startStudySession(studyState.courseId, studyState.size, (studyState.round || 1) + 1);
+        renderStudyView();
+      }
+    } else if (action === "study-setup") {
+      studyState = null;
+      renderStudy();
+      window.scrollTo(0, 0);
+    }
     else if (action === "oral-mic") toggleOralMic();
     else if (action === "oral-check") checkOral();
     else if (action === "oral-retry") retryOralAnswer();

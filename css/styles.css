@@ -1448,6 +1448,122 @@ body.no-user .topbar { display: none !important; }
   font-size: 14px;
 }
 
+/* ---------- Сурагчийн хариулт ---------- */
+
+.student-answers {
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.student-answer {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.sa-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+}
+
+.sa-head .link-btn { margin-left: auto; }
+
+.sa-text {
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.student-answers .field { margin-top: 10px; }
+
+.student-answers .q-actions { justify-content: flex-start; }
+
+/* ---------- Суралцах тохиргоо болон үнэлгээ ---------- */
+
+.course-pick-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.course-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.course-pick small { color: var(--muted); font-weight: 400; }
+
+.course-pick.is-selected {
+  border-color: var(--navy);
+  background: var(--navy-soft);
+}
+
+.study-ratings {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  width: 100%;
+  margin-top: 16px;
+}
+
+.rating-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: transform .12s ease, border-color .12s ease, background .12s ease;
+}
+
+.rating-btn:hover {
+  transform: translateY(-1px);
+  border-color: #cfd5df;
+  background: #fbfcfd;
+}
+
+.rating-btn b { font-size: 18px; line-height: 1.2; }
+
+.rating-btn span { color: var(--muted); font-size: 11px; }
+
+.rating-1 b, .rating-2 b { color: var(--bad); }
+.rating-4 b, .rating-5 b { color: var(--ok); }
+
+.study-rate-hint {
+  flex: 1 0 100%;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+@media (max-width: 620px) {
+  .rating-btn span { font-size: 10px; }
+}
+
 /* ---------- Toast ---------- */
 
 .toast {
