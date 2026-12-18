@@ -26,7 +26,10 @@
   --radius-sm: 10px;
 }
 
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
 
 [hidden] { display: none !important; }
 
@@ -1732,4 +1735,22 @@ body.no-user .topbar { display: none !important; }
   .q-actions .btn { flex: 1; }
 
   .history-list li { font-size: 12.5px; }
+}
+
+/* Гар утсан дээр hover төлөв наалдахгүй байх */
+@media (hover: none), (pointer: coarse) {
+  .nav-item:hover { background: transparent; color: var(--muted); }
+  .nav-item.is-active:hover { background: var(--navy); color: #fff; }
+  .btn-primary:hover { background: var(--navy); border-color: var(--navy); }
+  .btn-secondary:hover { border-color: var(--line); background: var(--surface); }
+  .btn-ghost:hover { background: transparent; color: var(--muted); }
+  .btn-danger:hover { background: var(--bad-soft); border-color: #fecdca; }
+  .icon-btn:hover { background: var(--surface); }
+  .link:hover { text-decoration: none; }
+  .option:hover:not(:disabled):not(.static .option) { border-color: var(--line); background: var(--surface); }
+  .flashcard-big:hover { border-color: var(--line); }
+  .exam-cell:hover { border-color: var(--line); }
+  .name-btn:hover { border-color: var(--line); transform: none; }
+  .mic-btn:hover { background: var(--navy); }
+  .rating-btn:hover { border-color: var(--line); background: var(--surface); transform: none; }
 }

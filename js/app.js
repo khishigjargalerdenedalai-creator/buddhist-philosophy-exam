@@ -738,7 +738,10 @@
       activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT" ||
       oralListening ||
       (route === "exam" && examState && !examState.finished) ||
-      (route === "oral" && oralState && !oralState.finished);
+      (route === "oral" && oralState && !oralState.finished) ||
+      (route === "study" && studyState && !studyState.finished) ||
+      (route === "cards" && flashState && !flashState.finished) ||
+      document.querySelector(".bank-item[open]");
     if (interacting) return;
     render();
   }
@@ -3231,7 +3234,7 @@
   document.addEventListener("touchmove", function (event) {
     const t = event.touches && event.touches[0];
     if (!t) return;
-    if (Math.abs(t.clientX - touchStartX) > 12 || Math.abs(t.clientY - touchStartY) > 12) touchMoved = true;
+    if (Math.abs(t.clientX - touchStartX) > 24 || Math.abs(t.clientY - touchStartY) > 24) touchMoved = true;
   }, { passive: true });
 
   window.addEventListener("pagehide", function () { save(); });
@@ -3247,6 +3250,7 @@
     }
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+    if (event.pointerType === "touch" && target instanceof HTMLElement) target.blur();
 
     const actionEl = target.closest("[data-action]");
     if (actionEl) {
