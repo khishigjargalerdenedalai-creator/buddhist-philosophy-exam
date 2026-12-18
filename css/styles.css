@@ -1,5 +1,5 @@
 /* =========================================================
-   Лянхуа — Шалгалтын бэлтгэл
+   Шалгалт — Буддын гүн ухааны бэлтгэл
    Premium Minimalist Education
    ========================================================= */
 
@@ -197,6 +197,11 @@ button, a, summary { touch-action: manipulation; }
   background: #12b76a;
   box-shadow: 0 0 0 3px rgba(18, 183, 106, .15);
   flex: 0 0 auto;
+}
+
+.status-dot.is-error {
+  background: var(--bad);
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, .15);
 }
 
 /* ---------- Хуудасны толгой ---------- */
@@ -1275,6 +1280,99 @@ button, a, summary { touch-action: manipulation; }
   max-width: 480px;
   margin: 0 auto 16px;
   color: var(--muted);
+}
+
+/* ---------- Хэрэглэгч ---------- */
+
+body.no-user .app { grid-template-columns: minmax(0, 1fr); }
+
+body.no-user .sidebar,
+body.no-user .topbar { display: none !important; }
+
+.user-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.user-avatar {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--navy);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.user-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-gate {
+  max-width: 780px;
+  margin: 0 auto;
+  padding-top: 28px;
+  text-align: center;
+}
+
+.gate-icon { font-size: 46px; margin-bottom: 6px; }
+
+.lead.center { margin-left: auto; margin-right: auto; }
+
+.name-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+  margin-top: 28px;
+  text-align: left;
+}
+
+.name-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .15s ease, transform .12s ease;
+}
+
+.name-btn:hover {
+  border-color: #cfd5df;
+  transform: translateY(-1px);
+}
+
+.name-avatar {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--navy);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
 }
 
 /* ---------- Toast ---------- */

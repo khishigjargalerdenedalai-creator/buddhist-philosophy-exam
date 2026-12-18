@@ -1,5 +1,5 @@
 /*
- * Лянхуа — Шалгалтын бэлтгэл
+ * Шалгалт — Буддын гүн ухааны бэлтгэл
  * -------------------------
  * Офлайн, хувийн хэрэглээнд зориулсан нэг хуудаст вэб апп.
  * Асуултын материал: js/data.js
@@ -14,6 +14,13 @@
 
   const COURSES = Array.isArray(window.COURSE_DATA) ? window.COURSE_DATA : [];
   const STORAGE_KEY = "buddhist-exam-app-v2";
+  const USER_STORAGE_KEY = "exam-user-v1";
+  const FIREBASE_OVERRIDE_KEY = "exam-firebase-config-v1";
+  const NAMES = [
+    "Алтансүх", "Амгалан", "Баясгалан", "Бороон", "Жамсранжав", "Занабазар",
+    "Лхамдаш", "Солонго", "Хишигдэлгэр", "Хишигжаргал", "Цогт-Очир", "Цырен",
+    "Чимэг", "Эрдэнэмандал", "Эрхэсболд", "Янжинцэцэг"
+  ];
   const VERSION = 2;
 
   const NAV = [
@@ -39,8 +46,13 @@
   let examState = null;
   let customFormOpen = false;
   let editingCustomId = null;
+  let remoteDoc = null;
+  let remoteTimer = null;
+  let lastPushedJson = "";
+  let syncMode = "local";
+  let currentUser = null;
   let examTimer = null;
-  let bankFilter = { course: "all", topic: "all", type: "all", search: "" };
+  let bankFilter = { course: "all", topic: "all", type: "all", creator: "all", search: "" };
   let clockStart = Date.now();
   let toastTimer = null;
 
@@ -283,6 +295,7 @@
         options: options,
         correctIndex: correctIndex,
         explanation: item.explanation || "",
+        createdBy: item.createdBy || "",
         custom: true
       });
     });
@@ -330,6 +343,9 @@
     return {
       version: VERSION,
       progress: {},
+      progressByUser: {},
+      totalsByUser: {},
+      legacyMigratedTo: null,
       custom: [],
       exams: [],
       activity: [],
@@ -347,6 +363,9 @@
       return {
         version: VERSION,
         progress: parsed.progress || {},
+        progressByUser: parsed.progressByUser && typeof parsed.progressByUser === "object" ? parsed.progressByUser : {},
+        totalsByUser: parsed.totalsByUser && typeof parsed.totalsByUser === "object" ? parsed.totalsByUser : {},
+        legacyMigratedTo: parsed.legacyMigratedTo || null,
         custom: Array.isArray(parsed.custom) ? parsed.custom : [],
         exams: Array.isArray(parsed.exams) ? parsed.exams : [],
         activity: Array.isArray(parsed.activity) ? parsed.activity : [],
@@ -360,6 +379,7 @@
 
   let state = loadState();
   rebuildBank(state.custom);
+  currentUser = loadCurrentUser();
 
   function save() {
     try {
@@ -367,11 +387,240 @@
     } catch (error) {
       toast("Хадгалах боломжгүй байна");
     }
+    pushRemoteSoon();
+  }
+
+  /* ---------- Firebase хамтын горим ---------- */
+
+  function syncStatusText(mode) {
+    if (mode === "online") return "Хамтын горим · өөрчлөлт бүгдэд харагдана";
+    if (mode === "connecting") return "Хамтын горим · холбогдож байна…";
+    if (mode === "error") return "Локал горим · холбогдож чадсангүй";
+    return "Локал горим · зөвхөн энэ хөтөч";
+  }
+
+  function updateSyncStatus(mode) {
+    syncMode = mode;
+    const statusEl = document.getElementById("syncStatus");
+    if (statusEl) statusEl.textContent = syncStatusText(mode);
+    const infoEl = document.getElementById("syncInfo");
+    if (infoEl) infoEl.textContent = syncStatusText(mode) + (mode === "online" ? ". Асуулт нэмэх, засах, явц бүгдэд шинэчлэгдэнэ." : ". Бүгдэд харагдахын тулд js/firebase-config.js-т Firebase тохиргоог оруулна уу.");
+    const dotEl = document.getElementById("syncDot");
+    if (dotEl) dotEl.classList.toggle("is-error", mode === "error");
+  }
+
+  function pushRemoteNow() {
+    if (!remoteDoc) return;
+    try {
+      const json = JSON.stringify(state);
+      if (json === lastPushedJson) return;
+      lastPushedJson = json;
+      remoteDoc.set({
+        stateJson: json,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }).catch(function (error) {
+        console.warn("Firebase sync failed", error);
+        lastPushedJson = "";
+        updateSyncStatus("error");
+      });
+    } catch (error) {
+      console.warn("Firebase sync failed", error);
+      updateSyncStatus("error");
+    }
+  }
+
+  function pushRemoteSoon() {
+    if (!remoteDoc) return;
+    if (remoteTimer) window.clearTimeout(remoteTimer);
+    remoteTimer = window.setTimeout(pushRemoteNow, 700);
+  }
+
+  function applyRemoteState(parsed, json) {
+    const base = defaultState();
+    state = {
+      version: VERSION,
+      progress: parsed.progress || {},
+      progressByUser: parsed.progressByUser && typeof parsed.progressByUser === "object" ? parsed.progressByUser : {},
+      totalsByUser: parsed.totalsByUser && typeof parsed.totalsByUser === "object" ? parsed.totalsByUser : {},
+      legacyMigratedTo: parsed.legacyMigratedTo || null,
+      custom: Array.isArray(parsed.custom) ? parsed.custom : [],
+      exams: Array.isArray(parsed.exams) ? parsed.exams : [],
+      activity: Array.isArray(parsed.activity) ? parsed.activity : [],
+      totals: Object.assign({}, base.totals, parsed.totals || {}),
+      settings: Object.assign({}, base.settings, parsed.settings || {})
+    };
+    lastPushedJson = json;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (error) { /* ignore */ }
+    rebuildBank(state.custom);
+    studyState = null;
+    flashState = null;
+    if (route === "exam" && examState && !examState.finished) return;
+    render();
+  }
+
+  function getFirebaseConfig() {
+    try {
+      const raw = window.localStorage.getItem(FIREBASE_OVERRIDE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.apiKey && parsed.projectId && parsed.appId) return parsed;
+      }
+    } catch (error) { /* ignore */ }
+    return window.FIREBASE_CONFIG || null;
+  }
+
+  function initRemoteSync() {
+    const cfg = getFirebaseConfig();
+    if (!cfg || !cfg.apiKey || !cfg.projectId || !cfg.appId || typeof firebase === "undefined") {
+      updateSyncStatus("local");
+      return;
+    }
+
+    try {
+      if (!firebase.apps || !firebase.apps.length) firebase.initializeApp(cfg);
+      remoteDoc = firebase.firestore().collection("examApp").doc("main");
+      updateSyncStatus("connecting");
+
+      remoteDoc.onSnapshot(function (snap) {
+        if (!snap.exists) {
+          pushRemoteNow();
+          return;
+        }
+        const data = snap.data() || {};
+        const json = typeof data.stateJson === "string" ? data.stateJson : "";
+        if (!json) return;
+        if (json === lastPushedJson || json === JSON.stringify(state)) {
+          lastPushedJson = json;
+          updateSyncStatus("online");
+          return;
+        }
+        let parsed = null;
+        try { parsed = JSON.parse(json); } catch (error) { return; }
+        if (!parsed || typeof parsed !== "object" || !parsed.progress) return;
+        applyRemoteState(parsed, json);
+        updateSyncStatus("online");
+      }, function (error) {
+        console.warn("Firebase sync failed", error);
+        updateSyncStatus("error");
+      });
+    } catch (error) {
+      console.warn("Firebase init failed", error);
+      remoteDoc = null;
+      updateSyncStatus("error");
+    }
+  }
+
+  function loadCurrentUser() {
+    try {
+      const value = window.localStorage.getItem(USER_STORAGE_KEY);
+      return NAMES.includes(value) ? value : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function userProgressMap(create) {
+    if (!state.progressByUser || typeof state.progressByUser !== "object") state.progressByUser = {};
+    if (!currentUser) return {};
+    if (create && !state.progressByUser[currentUser]) state.progressByUser[currentUser] = {};
+    return state.progressByUser[currentUser] || {};
+  }
+
+  function migrateLegacyForUser(name) {
+    if (!name) return;
+    if (!state.progressByUser || typeof state.progressByUser !== "object") state.progressByUser = {};
+    if (!state.totalsByUser || typeof state.totalsByUser !== "object") state.totalsByUser = {};
+    if (state.legacyMigratedTo) return;
+
+    const legacy = state.progress || {};
+    const hasUserMap = state.progressByUser[name] && Object.keys(state.progressByUser[name]).length > 0;
+    if (Object.keys(legacy).length && !hasUserMap) {
+      try {
+        state.progressByUser[name] = JSON.parse(JSON.stringify(legacy));
+      } catch (error) {
+        state.progressByUser[name] = legacy;
+      }
+    }
+    (state.exams || []).forEach(function (exam) {
+      if (!exam.user) exam.user = name;
+    });
+    if (state.totals && state.totals.seconds && !state.totalsByUser[name]) {
+      state.totalsByUser[name] = { seconds: state.totals.seconds };
+    }
+    state.legacyMigratedTo = name;
+  }
+
+  function updateUserLabel() {
+    const labelEl = document.getElementById("currentUserLabel");
+    if (labelEl) labelEl.textContent = currentUser || "Нэр сонгоогүй";
+    const avatarEl = document.getElementById("currentUserAvatar");
+    if (avatarEl) avatarEl.textContent = currentUser ? currentUser.charAt(0) : "?";
+  }
+
+  function selectUser(name) {
+    if (!NAMES.includes(name)) return;
+    currentUser = name;
+    try {
+      window.localStorage.setItem(USER_STORAGE_KEY, name);
+    } catch (error) { /* ignore */ }
+    migrateLegacyForUser(name);
+    studyState = null;
+    flashState = null;
+    if (examState && !examState.finished) {
+      stopExamTimer();
+      examState = null;
+    }
+    save();
+    updateUserLabel();
+    render();
+    toast("Сайн байна уу, " + name);
+  }
+
+  function switchUser() {
+    if (examState && !examState.finished &&
+        !window.confirm("Шалгалт дуусаагүй байна. Нэрээ солих уу?")) {
+      return;
+    }
+    if (examState && !examState.finished) {
+      stopExamTimer();
+      examState = null;
+    }
+    currentUser = null;
+    studyState = null;
+    flashState = null;
+    try {
+      window.localStorage.removeItem(USER_STORAGE_KEY);
+    } catch (error) { /* ignore */ }
+    updateUserLabel();
+    render();
+  }
+
+  function userExams() {
+    return (state.exams || []).filter(function (exam) {
+      return exam.user === currentUser;
+    });
+  }
+
+  function userSeconds() {
+    if (!currentUser || !state.totalsByUser) return 0;
+    const entry = state.totalsByUser[currentUser];
+    return entry ? entry.seconds || 0 : 0;
+  }
+
+  function addStudySeconds(seconds) {
+    if (!currentUser || !seconds) return;
+    if (!state.totalsByUser || typeof state.totalsByUser !== "object") state.totalsByUser = {};
+    if (!state.totalsByUser[currentUser]) state.totalsByUser[currentUser] = { seconds: 0 };
+    state.totalsByUser[currentUser].seconds = (state.totalsByUser[currentUser].seconds || 0) + seconds;
+    if (!state.totals) state.totals = { seconds: 0 };
+    state.totals.seconds = (state.totals.seconds || 0) + seconds;
   }
 
   function getProgress(id) {
-    if (!state.progress[id]) {
-      state.progress[id] = {
+    if (!currentUser) {
+      return {
         strength: 0,
         correct: 0,
         wrong: 0,
@@ -381,11 +630,25 @@
         lastResult: null
       };
     }
-    return state.progress[id];
+    const map = userProgressMap(true);
+    if (!map[id]) {
+      map[id] = {
+        strength: 0,
+        correct: 0,
+        wrong: 0,
+        mistake: false,
+        favorite: false,
+        lastReviewed: null,
+        lastResult: null
+      };
+    }
+    return map[id];
   }
 
   function peekProgress(id) {
-    return state.progress[id] || null;
+    if (!currentUser) return null;
+    const map = userProgressMap(false);
+    return map[id] || null;
   }
 
   function strengthOf(question) {
@@ -453,14 +716,15 @@
   }
 
   function averageExamPercent() {
-    if (!state.exams.length) return null;
-    const sum = state.exams.reduce(function (total, exam) { return total + (exam.percent || 0); }, 0);
-    return Math.round(sum / state.exams.length);
+    const exams = userExams();
+    if (!exams.length) return null;
+    const sum = exams.reduce(function (total, exam) { return total + (exam.percent || 0); }, 0);
+    return Math.round(sum / exams.length);
   }
 
   function addActivity(entry) {
-    state.activity.unshift(Object.assign({ at: Date.now() }, entry));
-    state.activity = state.activity.slice(0, 30);
+    state.activity.unshift(Object.assign({ at: Date.now(), user: currentUser || "" }, entry));
+    state.activity = state.activity.slice(0, 60);
   }
 
   function reviewWeight(question) {
@@ -520,7 +784,7 @@
     const now = Date.now();
     const delta = Math.min(now - clockStart, 10 * 60 * 1000);
     if (delta > 1500) {
-      state.totals.seconds = (state.totals.seconds || 0) + Math.round(delta / 1000);
+      addStudySeconds(Math.round(delta / 1000));
       save();
     }
     clockStart = now;
@@ -582,8 +846,34 @@
     "</div>";
   }
 
+  function renderUserGate() {
+    document.title = "Нэр сонгох — Шалгалт";
+    if (topbarTitle) topbarTitle.textContent = "Нэр сонгох";
+    mainEl.innerHTML =
+      '<section class="user-gate">' +
+        '<div class="gate-icon" aria-hidden="true">🪷</div>' +
+        '<p class="eyebrow">Шалгалт</p>' +
+        "<h1>Нэрээ сонгоно уу</h1>" +
+        '<p class="lead center">Сайт руу орсон хүн өөрийн нэрийг сонгоно. Явц, шалгалтын түүх, алдааны сан нэр тус бүрээр хадгалагдана.</p>' +
+        '<div class="name-grid">' +
+          NAMES.map(function (name) {
+            return '<button class="name-btn" type="button" data-action="select-user" data-name="' + escapeHtml(name) + '">' +
+              '<span class="name-avatar" aria-hidden="true">' + escapeHtml(name.charAt(0)) + "</span>" +
+              "<span>" + escapeHtml(name) + "</span>" +
+            "</button>";
+          }).join("") +
+        "</div>" +
+      "</section>";
+  }
+
   function render() {
     flushStudyTime();
+    document.body.classList.toggle("no-user", !currentUser);
+    if (!currentUser) {
+      renderUserGate();
+      return;
+    }
+    updateUserLabel();
     route = parseRoute();
     renderNav();
     closeMobileNav();
@@ -591,7 +881,7 @@
     NAV.forEach(function (item) {
       if (item.id === route) {
         topbarTitle.textContent = item.label;
-        document.title = item.label + " — Лянхуа";
+        document.title = item.label + " — Шалгалт";
       }
     });
 
@@ -632,6 +922,7 @@
   }
 
   function activityIcon(type) {
+    if (type === "custom") return icon("plus");
     if (type === "exam") return icon("exam");
     if (type === "flash") return icon("cards");
     if (type === "mistake") return icon("mistakes");
@@ -680,11 +971,11 @@
           '<div class="card-head"><h2>Шалгалтын дундаж</h2><a class="link" href="#/stats">Дэлгэрэнгүй →</a></div>' +
           (average === null
             ? '<p class="muted">Одоогоор шалгалт өгөөгүй байна.</p>'
-            : '<div class="average-score"><strong>' + average + '%</strong><span>' + state.exams.length + " шалгалтын дундаж</span></div>") +
+            : '<div class="average-score"><strong>' + average + '%</strong><span>' + userExams().length + " шалгалтын дундаж</span></div>") +
           '<div class="mini-stats">' +
             "<div><strong>" + snapshot.favorites + "</strong><span>дуртай</span></div>" +
             "<div><strong>" + mistakeQuestions().length + "</strong><span>алдааны санд</span></div>" +
-            "<div><strong>" + formatDuration(state.totals.seconds) + "</strong><span>суралцсан</span></div>" +
+            "<div><strong>" + formatDuration(userSeconds()) + "</strong><span>суралцсан</span></div>" +
           "</div>" +
         "</div>" +
       "</section>" +
@@ -695,7 +986,7 @@
           ? '<ul class="activity-list">' + recent.map(function (item) {
               return '<li class="activity-item">' +
                 '<span class="activity-icon">' + activityIcon(item.type) + "</span>" +
-                '<span class="activity-body"><strong>' + escapeHtml(item.title || "") + "</strong>" +
+                '<span class="activity-body"><strong>' + escapeHtml(item.title || "") + (item.user ? " · " + escapeHtml(item.user) : "") + "</strong>" +
                 (item.detail ? "<span>" + escapeHtml(item.detail) + "</span>" : "") + "</span>" +
                 '<span class="activity-time">' + timeAgo(item.at) + "</span>" +
               "</li>";
@@ -1207,7 +1498,7 @@
       }
     });
 
-    state.totals.seconds = (state.totals.seconds || 0) + examState.seconds;
+    addStudySeconds(examState.seconds);
     const counts = examCounts();
     const entry = {
       id: "exam-" + Date.now(),
@@ -1218,10 +1509,11 @@
       pending: counts.pending,
       percent: counts.total ? Math.round((counts.correct / counts.total) * 100) : 0,
       seconds: examState.seconds,
-      scope: examState.scopeLabel
+      scope: examState.scopeLabel,
+      user: currentUser || ""
     };
     state.exams.unshift(entry);
-    state.exams = state.exams.slice(0, 50);
+    state.exams = state.exams.slice(0, 200);
     examState.historyId = entry.id;
 
     addActivity({
@@ -1485,7 +1777,8 @@
       answer: answer,
       options: options,
       correctIndex: correctIndex,
-      explanation: explanationEl ? explanationEl.value.trim() : ""
+      explanation: explanationEl ? explanationEl.value.trim() : "",
+      createdBy: currentUser || ""
     };
 
     const existingIndex = editingCustomId
@@ -1493,6 +1786,7 @@
       : -1;
 
     if (existingIndex >= 0) {
+      payload.createdBy = state.custom[existingIndex].createdBy || payload.createdBy;
       state.custom[existingIndex] = Object.assign({}, state.custom[existingIndex], payload);
     } else {
       state.custom.push(Object.assign({
@@ -1501,11 +1795,16 @@
       }, payload));
     }
 
+    addActivity({
+      type: "custom",
+      title: existingIndex >= 0 ? "Асуултыг засчээ" : "Асуулт нэмсэн",
+      detail: (COURSE_TITLES.get(courseId) || "") + " · " + prompt.slice(0, 50)
+    });
     rebuildBank(state.custom);
     save();
     customFormOpen = false;
     editingCustomId = null;
-    bankFilter = { course: "all", topic: "all", type: "all", search: "" };
+    bankFilter = { course: "all", topic: "all", type: "all", creator: "all", search: "" };
     render();
     toast(existingIndex >= 0 ? "Асуулт засагдлаа" : "Асуулт нэмлээ");
   }
@@ -1527,6 +1826,11 @@
     if (!item) return;
     if (!window.confirm("Энэ асуултыг устгах уу?")) return;
     state.custom = state.custom.filter(function (c) { return c.id !== id; });
+    addActivity({
+      type: "custom",
+      title: "Асуулт устгалаа",
+      detail: item.prompt.slice(0, 50)
+    });
     if (editingCustomId === id) {
       editingCustomId = null;
       customFormOpen = false;
@@ -1541,6 +1845,8 @@
 
   function renderBank() {
     const courseOptions = [{ id: "all", title: "Бүх хичээл" }].concat(COURSES.map(function (c) { return { id: c.id, title: c.title }; }));
+
+    const creators = NAMES.slice();
 
     mainEl.innerHTML =
       pageHead("Асуултын сан", "Бүх асуулт", "Хичээл, сэдэв, төрлөөр шүүж, асуулт, хариултаа хайж олоорой.",
@@ -1560,6 +1866,11 @@
           '<option value="all"' + (bankFilter.type === "all" ? " selected" : "") + ">Бүх төрөл</option>" +
           '<option value="choice"' + (bankFilter.type === "choice" ? " selected" : "") + ">Сонголттой</option>" +
           '<option value="short"' + (bankFilter.type === "short" ? " selected" : "") + ">Богино хариулт</option>" +
+        "</select>" +
+        '<select id="bankCreator" class="select" aria-label="Нэмсэн хүнээр шүүх">' +
+          '<option value="all"' + (bankFilter.creator === "all" ? " selected" : "") + ">Нэмсэн хүн: бүгд</option>" +
+          '<option value="mine"' + (bankFilter.creator === "mine" ? " selected" : "") + ">Миний нэмсэн</option>" +
+          creators.map(function (name) { return '<option value="' + escapeHtml(name) + '"' + (bankFilter.creator === name ? " selected" : "") + ">" + escapeHtml(name) + "</option>"; }).join("") +
         "</select>" +
       "</div>" +
       '<div id="bankList"></div>' +
@@ -1581,6 +1892,8 @@
     if (bankFilter.course !== "all" && q.courseId !== bankFilter.course) return false;
     if (bankFilter.topic !== "all" && q.topicId !== bankFilter.topic) return false;
     if (bankFilter.type !== "all" && q.type !== bankFilter.type) return false;
+    if (bankFilter.creator === "mine" && q.createdBy !== currentUser) return false;
+    if (bankFilter.creator && bankFilter.creator !== "all" && bankFilter.creator !== "mine" && q.createdBy !== bankFilter.creator) return false;
     const term = bankFilter.search.trim().toLowerCase();
     if (!term) return true;
     const haystack = [q.number, q.prompt, q.answer, q.course, q.topic, q.explanation].join(" ").toLowerCase();
@@ -1603,7 +1916,7 @@
         const p = peekProgress(q.id);
         const favorite = !!(p && p.favorite);
         const statusChips =
-          (q.custom ? '<span class="badge badge-pending">Өөрийн</span>' : "") +
+          (q.custom ? '<span class="badge badge-pending">' + escapeHtml(q.createdBy || "Өөрийн") + "</span>" : "") +
           (p && p.mistake ? '<span class="badge badge-bad">Алдаа</span>' : "") +
           (favorite ? '<span class="badge badge-star">Дуртай</span>' : "") +
           '<span class="badge">' + (p ? (p.strength || 0) + "/5" : "шинэ") + "</span>";
@@ -1614,7 +1927,7 @@
             '<span class="bank-tags">' + chip(q.course) + statusChips + "</span>" +
           "</summary>" +
           '<div class="result-body">' +
-            '<p class="muted">' + escapeHtml(q.course) + " · " + escapeHtml(q.topic) + " · " + (q.type === "choice" ? "Сонголттой" : "Богино хариулт") + "</p>" +
+            '<p class="muted">' + escapeHtml(q.course) + " · " + escapeHtml(q.topic) + " · " + (q.type === "choice" ? "Сонголттой" : "Богино хариулт") + (q.createdBy ? " · " + escapeHtml(q.createdBy) : "") + "</p>" +
             (q.type === "choice" ? staticOptions(q, null) : "") +
             '<div class="answer-box"><p class="answer-label">Хариулт</p><div class="answer-text">' + escapeHtml(q.answer).replace(/\n/g, "<br>") + "</div>" +
               (q.explanation ? '<p class="answer-note">' + escapeHtml(q.explanation) + "</p>" : "") +
@@ -1675,8 +1988,8 @@
     const average = averageExamPercent();
     const mastered = masteryCount();
     const percent = overallPercent();
-    const recentExams = state.exams.slice(0, 8);
-    const chartValues = state.exams.slice(0, 12).map(function (e) { return e.percent || 0; }).reverse();
+    const recentExams = userExams().slice(0, 8);
+    const chartValues = userExams().slice(0, 12).map(function (e) { return e.percent || 0; }).reverse();
 
     const courseRows = COURSES.map(function (course) {
       const questions = BANK.filter(function (q) { return q.courseId === course.id; });
@@ -1702,16 +2015,16 @@
       pageHead("Статистик", "Бэлтгэлийн үзүүлэлт", "Суралцсан хугацаа, оноо, сэдэв тус бүрийн түвшингээ хянаарай.") +
 
       '<section class="stat-grid">' +
-        statCard("Суралцсан хугацаа", formatDuration(state.totals.seconds), "нийт") +
+        statCard("Суралцсан хугацаа", formatDuration(userSeconds()), "нийт") +
         statCard("Цээжилсэн", mastered + " / " + BANK.length, "4+ түвшин") +
         statCard("Зөв хариултын хувь", snapshot.correct + snapshot.wrong ? snapshot.accuracy + "%" : "—", snapshot.correct + " зөв · " + snapshot.wrong + " буруу") +
-        statCard("Шалгалтын дундаж", average === null ? "—" : average + "%", state.exams.length + " шалгалт") +
+        statCard("Шалгалтын дундаж", average === null ? "—" : average + "%", userExams().length + " шалгалт") +
       "</section>" +
 
       '<section class="dash-grid">' +
         '<div class="card">' +
           '<div class="card-head"><h2>Шалгалтын онооны түүх</h2><span class="muted">' + (average === null ? "—" : average + "% дундаж") + "</span></div>" +
-          (state.exams.length
+          (userExams().length
             ? sparkline(chartValues) +
               '<ul class="history-list">' + recentExams.map(function (e) {
                 return "<li><span>" + new Date(e.at).toLocaleDateString("mn-MN") + " · " + escapeHtml(e.scope || "") + "</span><strong>" + (e.percent || 0) + "%</strong></li>";
@@ -1746,7 +2059,7 @@
           ? '<ul class="activity-list">' + state.activity.slice(0, 12).map(function (item) {
               return '<li class="activity-item">' +
                 '<span class="activity-icon">' + activityIcon(item.type) + "</span>" +
-                '<span class="activity-body"><strong>' + escapeHtml(item.title || "") + "</strong>" + (item.detail ? "<span>" + escapeHtml(item.detail) + "</span>" : "") + "</span>" +
+                '<span class="activity-body"><strong>' + escapeHtml(item.title || "") + (item.user ? " · " + escapeHtml(item.user) : "") + "</strong>" + (item.detail ? "<span>" + escapeHtml(item.detail) + "</span>" : "") + "</span>" +
                 '<span class="activity-time">' + timeAgo(item.at) + "</span>" +
               "</li>";
             }).join("") + "</ul>"
@@ -1766,6 +2079,12 @@
       pageHead("Тохиргоо", "Тохиргоо", "Аппын үндсэн утга, өгөгдлийн нөөц хуулбарыг удирдана.") +
       '<div class="settings-grid">' +
         '<section class="card">' +
+          "<h2>Хэрэглэгч</h2>" +
+          '<p class="muted">Одоогийн нэр: <strong>' + escapeHtml(currentUser || "") + "</strong></p>" +
+          '<p class="muted">Явц, шалгалтын түүх, алдааны сан нэр тус бүрээр хадгалагдана.</p>' +
+          '<div class="settings-actions"><button class="btn btn-secondary" type="button" data-action="switch-user">Өөр нэр сонгох</button></div>' +
+        "</section>" +
+        '<section class="card">' +
           "<h2>Суралцах</h2>" +
           '<div class="form-grid">' +
             '<label class="field"><span>Суралцах сессийн урт</span><input type="number" min="1" max="100" value="' + escapeHtml(settings.studySize) + '" data-setting="studySize"></label>' +
@@ -1779,8 +2098,18 @@
         "</section>" +
 
         '<section class="card">' +
+          "<h2>Firebase (хамтын горим)</h2>" +
+          '<p class="muted">Firebase төслийн <strong>firebaseConfig</strong> обьектыг бүтнээр нь буулгаж «Холбох» дарна уу. Тохиргоо энэ хөтчид хадгалагдана. Бүх зочлогчдод автоматаар холбогдохын тулд тохиргоог <strong>js/firebase-config.js</strong> файлд оруулах шаардлагатай.</p>' +
+          '<label class="field"><span>firebaseConfig</span><textarea id="fbConfigText" rows="6" placeholder="firebaseConfig обьектыг энд бүтнээр нь буулгана уу…"></textarea></label>' +
+          '<div class="settings-actions">' +
+            '<button class="btn btn-primary" type="button" data-action="fb-connect">Холбох</button>' +
+            '<button class="btn btn-ghost" type="button" data-action="fb-disconnect">Салгах</button>' +
+          "</div>" +
+        "</section>" +
+        '<section class="card">' +
           "<h2>Өгөгдөл</h2>" +
-          '<p class="muted">Бүх явц, шалгалтын түүх, дуртай асуултууд энэ хөтчид хадгалагдана. Одоогийн хэмжээ: ' + Math.max(1, Math.round(bytes / 1024)) + " KB.</p>" +
+          '<p class="muted" id="syncInfo">' + escapeHtml(syncStatusText(syncMode)) + "</p>" +
+          '<p class="muted">Бүх явц, шалгалтын түүх, дуртай асуултууд болон өөрийн асуултууд хадгалагдана. Одоогийн хэмжээ: ' + Math.max(1, Math.round(bytes / 1024)) + " KB.</p>" +
           '<div class="settings-actions">' +
             '<button class="btn btn-secondary" type="button" data-action="settings-export">' + icon("download") + " Нөөц хуулбар татах</button>" +
             '<button class="btn btn-secondary" type="button" data-action="settings-import">' + icon("upload") + " Нөөц хуулбар оруулах</button>" +
@@ -1791,7 +2120,7 @@
 
         '<section class="card">' +
           "<h2>Тухай</h2>" +
-          '<p class="muted">Лянхуа нь зөвхөн таны хөтчид ажилладаг хувийн шалгалтын бэлтгэлийн апп. Бүртгэл, сервер, интернэт шаардлагагүй.</p>' +
+          '<p class="muted">Шалгалт нь шалгалтын бэлтгэлийн апп. Тохиргооноос хамааран энэ хөтчид (локал) эсвэл Firebase-ээр бүгдэд хамтран ажиллаж болно.</p>' +
           '<ul class="plain-list">' +
             "<li>" + BANK.length + " асуулт, " + TOPIC_NOTES.length + " сэдвийн тэмдэглэл</li>" +
             "<li>Ухаалаг давталт: сул асуултыг илүү олон санал болгодог</li>" +
@@ -1801,12 +2130,59 @@
       "</div>";
   }
 
+  function parseFirebaseConfig(text) {
+    const raw = String(text || "").trim();
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && parsed.apiKey && parsed.projectId && parsed.appId) return parsed;
+    } catch (error) { /* fall through to regex extraction */ }
+    const grab = function (key) {
+      const match = raw.match(new RegExp("['\"]?" + key + "['\"]?\\s*[:=]\\s*['\"]([^'\"]+)['\"]"));
+      return match ? match[1] : "";
+    };
+    const cfg = {
+      apiKey: grab("apiKey"),
+      authDomain: grab("authDomain"),
+      projectId: grab("projectId"),
+      storageBucket: grab("storageBucket"),
+      messagingSenderId: grab("messagingSenderId"),
+      appId: grab("appId")
+    };
+    return cfg.apiKey && cfg.projectId && cfg.appId ? cfg : null;
+  }
+
+  function connectFirebaseFromSettings() {
+    const el = document.getElementById("fbConfigText");
+    const cfg = parseFirebaseConfig(el ? el.value : "");
+    if (!cfg) {
+      toast("Тохиргоог олж чадсангүй. Консол дахь firebaseConfig обьектыг бүтнээр нь буулгана уу.");
+      return;
+    }
+    try {
+      window.localStorage.setItem(FIREBASE_OVERRIDE_KEY, JSON.stringify(cfg));
+    } catch (error) {
+      toast("Хадгалж чадсангүй");
+      return;
+    }
+    toast("Firebase тохиргоо хадгалагдлаа. Дахин ачаалж байна…");
+    window.setTimeout(function () { window.location.reload(); }, 500);
+  }
+
+  function disconnectFirebase() {
+    try {
+      window.localStorage.removeItem(FIREBASE_OVERRIDE_KEY);
+    } catch (error) { /* ignore */ }
+    toast("Firebase холболт салгагдлаа. Дахин ачаалж байна…");
+    window.setTimeout(function () { window.location.reload(); }, 500);
+  }
+
   function exportData() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "lyanhua-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+    link.download = "шалгалт-backup-" + new Date().toISOString().slice(0, 10) + ".json";
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -1826,6 +2202,9 @@
         state = {
           version: VERSION,
           progress: parsed.progress || {},
+          progressByUser: parsed.progressByUser && typeof parsed.progressByUser === "object" ? parsed.progressByUser : {},
+          totalsByUser: parsed.totalsByUser && typeof parsed.totalsByUser === "object" ? parsed.totalsByUser : {},
+          legacyMigratedTo: parsed.legacyMigratedTo || null,
           custom: Array.isArray(parsed.custom) ? parsed.custom : [],
           exams: Array.isArray(parsed.exams) ? parsed.exams : [],
           activity: Array.isArray(parsed.activity) ? parsed.activity : [],
@@ -1852,6 +2231,7 @@
     rebuildBank(state.custom);
     customFormOpen = false;
     editingCustomId = null;
+    pushRemoteSoon();
     studyState = null;
     flashState = null;
     examState = null;
@@ -1866,6 +2246,10 @@
 
   function onAction(action, element) {
     if (action === "menu-toggle") { toggleMobileNav(); return; }
+    if (action === "select-user") { selectUser(element.getAttribute("data-name")); return; }
+    if (action === "switch-user") { switchUser(); return; }
+    if (action === "fb-connect") { connectFirebaseFromSettings(); return; }
+    if (action === "fb-disconnect") { disconnectFirebase(); return; }
     if (action === "custom-toggle") {
       customFormOpen = !customFormOpen;
       if (!customFormOpen) editingCustomId = null;
@@ -2010,6 +2394,11 @@
       syncCustomTypeFields();
       return;
     }
+    if (target.id === "bankCreator") {
+      bankFilter.creator = target.value;
+      renderBankList();
+      return;
+    }
     if (target.id === "bankCourse") {
       bankFilter.course = target.value;
       bankFilter.topic = "all";
@@ -2057,5 +2446,6 @@
      14. Эхлэл
      ========================================================= */
 
+  initRemoteSync();
   render();
 })();
